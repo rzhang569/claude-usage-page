@@ -124,8 +124,16 @@ The same card can live in the Claude desktop app's sidebar, so it's one click aw
 
 To set it up:
 
-1. Run `python3 sidebar/make.py` (on Windows, `py -3 sidebar\make.py`). It writes both files to `dist/`.
-2. Open `dist/claude-usage-page.mcpb` with the Claude app (on macOS, `open -a Claude dist/claude-usage-page.mcpb`) and click **Install**.
+1. Run `python3 sidebar/make.py` (on Windows, `py -3 sidebar\make.py`, or `python sidebar\make.py` if you don't have the `py` launcher). It writes both files to `dist/`.
+2. Open `dist/claude-usage-page.mcpb` with the Claude app and click **Install**. `make.py` prints the command for your system:
+   - macOS: `open -a Claude dist/claude-usage-page.mcpb`
+   - Windows: the app doesn't register `.mcpb` files, so double-clicking one doesn't reach Claude. With Claude running, in PowerShell from the repository folder:
+
+     ```powershell
+     & "$env:LOCALAPPDATA\Microsoft\WindowsApps\claude-desktop.exe" "$PWD\dist\claude-usage-page.mcpb"
+     ```
+
+     This was checked with the app installed from the Microsoft package (the one under `WindowsApps`) and already running; starting Claude this way, or other kinds of install, haven't been tried.
 3. In the Claude app's Code tab, ask Claude to publish `dist/sidebar.html` unchanged as an artifact with these capabilities, and to pin it:
 
    ```json
@@ -134,7 +142,7 @@ To set it up:
 
 4. Open the card from the sidebar. The first time, allow it to use the extension.
 
-To update: install the page again as above, and the card follows it. The extension itself changes rarely; when `sidebar/manifest.json` shows a higher version than the one installed, rebuild with `sidebar/make.py`, open the new `claude-usage-page.mcpb` and click **Update**. (The app offers Update only for a higher version; with the same version it offers only Uninstall.) A card published before version 0.2.0 of the extension carries its own copy of the page: publish `dist/sidebar.html` to the same artifact once more, and it follows the page from then on.
+To update: install the page again as above, and the card follows it. The extension itself changes rarely; when `sidebar/manifest.json` shows a higher version than the one installed, rebuild with `sidebar/make.py`, open the new `claude-usage-page.mcpb` as in step 2 and click **Update**. (The app offers Update only for a higher version; with the same version it offers only Uninstall.) A card published before version 0.2.0 of the extension carries its own copy of the page: publish `dist/sidebar.html` to the same artifact once more, and it follows the page from then on.
 
 The card only works inside the Claude desktop app with the extension turned on; anywhere else it says so and points to the browser page. Pins follow your Claude account, so the card also appears on your other computers, but the usage doesn't: each computer shows only its own, and only once the page and the extension are installed there. Until then the card says what's missing. Going back to a release from before the card leaves its data behind, so the card asks for the current version instead of showing numbers that no longer change. To remove it, unpin and delete the artifact, and remove the extension in the app's settings.
 
