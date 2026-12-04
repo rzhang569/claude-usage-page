@@ -3,7 +3,7 @@
 // Each event is {data: payload} or {error: {code, message}}, delivered to the watch in order;
 // {click: label} presses that button on the note, {answer: payload} completes the oldest
 // call the card made with callTool ({refuse: {code}} fails it), and {docs: {...}} replaces what the store holds.
-// store, if given, is the artifact's data for one signed-in user: {uid, docs: {id: body}}.
+// store, if given, is the artifact's data for one signed-in user: {uid, docs: {id: body}, failDelete: [ids]}.
 const vm = require("vm");
 
 const input = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -31,12 +31,13 @@ const mcp = input.mcp === "none" ? null : {
   callTool: (server, tool, args) => { called.push({ server, tool, args }); return new Promise(resolve => calls.push(resolve)); },
 };
 let docs = input.store ? JSON.parse(JSON.stringify(input.store.docs || {})) : null;
+const failing = new Set((input.store && input.store.failDelete) || []);  // deletes the store refuses
 const copy = v => JSON.parse(JSON.stringify(v));
 const collection = {
   get: async () => ({ docs: Object.entries(docs).map(([id, body]) => ({ id, data: () => copy(body) })) }),
   doc: id => ({
     set: async body => { docs[id] = copy(body); writes.push(["set", id]); },
-    delete: async () => { delete docs[id]; writes.push(["delete", id]); },
+    delete: async () => { if (failing.has(id)) throw new Error("refused"); delete docs[id]; writes.push(["delete", id]); },
   }),
 };
 const db = input.store && {

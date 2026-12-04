@@ -154,18 +154,19 @@ async function upload(col, docs, data) {
 // The other computers, put back together. A computer set up again, or replaced by a new one that
 // took its Claude Code history along, gets a new id and leaves an old copy that stops updating. That
 // copy is this computer's past, so once it's days old it's removed rather than counted twice, but only
-// when its history is this computer's own: every finished day the same, and its last day no busier in
-// any hour. Another computer's days never match that closely, so it stays. (A copy with fewer than
-// two finished days isn't judged at all.)
+// when its history is this computer's own: every day it had finished the same, and the day it was
+// built on no busier in messages, tokens or any hour. Another computer's days never match that closely,
+// so it stays. (A copy with fewer than two finished days isn't judged at all.)
 const STALE = 3 * 86400000;
 const tokens = d => Object.values((d && d.tm) || {}).reduce((a, v) => a + (+v || 0), 0);
 function ours(got, data) {
-  const mine = data.days || {}, keys = Object.keys(got.days).sort(), last = keys[keys.length - 1];
-  if (!data.claude || keys.length < 3) return false;
-  const same = keys.slice(0, -1).every(k => mine[k] && mine[k].m === got.days[k].m && tokens(mine[k]) === tokens(got.days[k]));
-  const theirs = got.hours[last] || [], here = (data.hours || {})[last] || [];
-  return same && !!mine[last] && (mine[last].m || 0) >= (got.days[last].m || 0) &&
-    theirs.every((v, i) => (here[i] || 0) >= (+v || 0));
+  const mine = data.days || {}, done = Object.keys(got.days).filter(k => k < got.today), day = got.days[got.today];
+  if (!data.claude || done.length < 2 || Object.keys(got.days).some(k => k > got.today)) return false;
+  const same = done.every(k => mine[k] && mine[k].m === got.days[k].m && tokens(mine[k]) === tokens(got.days[k]));
+  if (!same || !day) return same;
+  const here = mine[got.today], theirs = got.hours[got.today] || [], hours = (data.hours || {})[got.today] || [];
+  return !!here && (here.m || 0) >= (day.m || 0) && tokens(here) >= tokens(day) &&
+    theirs.every((v, i) => (hours[i] || 0) >= (+v || 0));
 }
 async function gather(col, docs, data, known, now) {
   const device = data.device, out = {};
@@ -184,8 +185,13 @@ async function gather(col, docs, data, known, now) {
     }
     for (const [c] of parts) for (const k of ["days", "hours", "tasks"]) Object.assign(got[k], isObj(c[k]) ? c[k] : {});
     if (now - Date.parse(meta.generatedAt) > STALE && ours(got, data)) {
-      await Promise.allSettled(Object.keys(docs).filter(k => k === id || k.startsWith(id + "~")).map(k => timed(col.doc(k).delete())));
-      continue;
+      // The summary first: its months go only once it's gone, so a failed delete never leaves a
+      // summary without its months (which would read as mid-write for good).
+      try {
+        await timed(col.doc(id).delete());
+        await Promise.allSettled(Object.keys(docs).filter(k => k.startsWith(id + "~")).map(k => timed(col.doc(k).delete())));
+        continue;
+      } catch { /* still there: counted as before, and tried again next pass */ }
     }
     out[m[1]] = { name: meta.name.slice(0, 60), platform: String(meta.platform || ""), generatedAt: String(meta.generatedAt || ""), data: got };
   }
@@ -213,10 +219,14 @@ async function syncOnce() {
       await mcpRef.callTool(SERVER, SAVE, { devices: others });
       saved = others;
       retries = 0;
-    } catch {
+    } catch (e) {
       // The card shows them anyway. A call made while Claude is still asking about something else
       // (the first open asks about the data, then about saving) is cancelled: try again shortly.
-      if (retries < RETRY.length) setTimeout(sync, RETRY[retries++]);
+      // A "no" from the user, or a card taken down meanwhile, isn't asked again.
+      if (e && e.code === "cancelled" && retries < RETRY.length) {
+        const asked = era;
+        setTimeout(() => era === asked && sync(), RETRY[retries++]);
+      }
     }
   }
 }
