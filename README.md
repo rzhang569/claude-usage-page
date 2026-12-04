@@ -21,7 +21,7 @@ Unofficial; not affiliated with Anthropic or OpenAI.
 - **Classic and Profile**: the card above, or a profile page with five totals and a year of daily, weekly or cumulative tokens. Both follow your browser's language, or pick English or Chinese with the language button.
 - All / 30d / 7d ranges. Hover anything for exact values. Streaks and the heatmap always cover your whole history.
 - **Longest task** runs from a message you send to the end of the reply. A gap over 30 minutes ends it, so a sleeping computer doesn't count.
-- Pick auto, light or dark appearance, where auto follows your computer, and an orange or a blue color theme for Classic.
+- Pick auto, light or dark appearance, where auto follows your computer, and an orange or a blue color theme for Classic. These settings, the view, the language and the API cost switch sit behind the **⚙︎** button.
 - **API cost** (Classic): what the same usage would cost through the Claude or OpenAI API at list prices, under the token split, per day on hover and per model on the Models tab. The **$ API cost** button turns it off. See [API cost estimate](#api-cost-estimate).
 
 When the numbers update:
@@ -148,7 +148,7 @@ The card only works inside the Claude desktop app with the extension turned on; 
 
 ### Several computers
 
-With the card on more than one computer, each one adds its Claude Code usage to your Claude account, and every card shows all of them: buttons pick **All computers**, **This computer** or one of the others, in both views and on the browser page. Totals add up, a day used on two computers counts once, and the longest task is the longest on any of them. Codex stays per computer, since its own usage page already covers your account.
+With the card on more than one computer, each one adds its Claude Code usage to your Claude account, and every card shows all of them: a dropdown at the top picks **All computers**, **This computer** or one of the others, in both views and on the browser page. Totals add up, a day used on two computers counts once, and the longest task is the longest on any of them. Codex stays per computer, since its own usage page already covers your account.
 
 - **What's shared:** per day, the counts the page draws (messages, sessions, tokens and estimated cost per model, activity per hour, the longest task), plus the computer's name and system. Not your computer's user name, never a conversation.
 - **Where:** in your own private part of the card's data in your Claude account. Nobody you share the card with can read it.

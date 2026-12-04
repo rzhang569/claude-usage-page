@@ -1,5 +1,5 @@
 // Runs the page's script against a small stand-in for the browser and prints what it drew.
-// Input on stdin: {html, language, storage, search, luck, systemDark, clicks: [[elementId, dataset], ...]}.
+// Input on stdin: {html, language, storage, search, luck, systemDark, clicks: [[elementId, dataset or {value}], ...]}.
 const vm = require("vm");
 
 const input = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -77,7 +77,9 @@ vm.runInContext(`Math.random = () => ${input.luck || 0};`, sandbox);
 vm.runInContext(script, sandbox);
 
 for (const [id, dataset] of input.clicks || []) {
-  byId(id).listeners.click({ target: { closest: () => ({ dataset }) } });
+  // {value} picks that option in a dropdown; anything else clicks a button with that dataset.
+  if ("value" in dataset) byId(id).listeners.change({ target: { value: dataset.value } });
+  else byId(id).listeners.click({ target: { closest: () => ({ dataset }) } });
 }
 
 const out = { classes: [...root.classes], lang: root.lang, title: sandbox.document.title, elements: {}, pressed, addressBar,

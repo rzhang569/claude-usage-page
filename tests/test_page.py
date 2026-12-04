@@ -612,12 +612,25 @@ def synced(**changes):
 class DeviceTests(unittest.TestCase):
     page, tiles = PageTests.page, PageTests.tiles
 
+    def test_rarely_changed_settings_wait_behind_one_button(self):
+        markup = (ROOT / "template.html").read_text(encoding="utf-8")
+        top, panel = re.search(r'class="switches">(.*?)<div class="panel"(.*?)</div>\s*</div>\s*</div>', markup, re.S).groups()
+        for inside in ('id="styles"', 'id="themes"', 'id="appearance"', 'id="language"', 'id="costbtn"'):
+            self.assertIn(inside, panel)
+            self.assertNotIn(inside, top)
+        self.assertTrue(self.page()["elements"]["panel"]["hidden"])
+        opened = self.page(clicks=[("gear", {})])["elements"]
+        self.assertFalse(opened["panel"]["hidden"])
+        self.assertEqual(opened["gear"]["attrs"]["aria-expanded"], "true")
+        self.assertTrue(self.page(clicks=[("gear", {}), ("gear", {})])["elements"]["panel"]["hidden"])
+        self.assertEqual(self.page(language="zh-CN")["elements"]["gear"]["attrs"]["aria-label"], "设置")
+
     def test_device_buttons_appear_only_with_other_computers(self):
         self.assertTrue(self.page()["elements"]["devices"]["hidden"])
         shown = self.page(synced())["elements"]["devices"]
         self.assertFalse(shown["hidden"])
-        self.assertEqual(re.findall(r">([^<]+)</button>", shown["html"]), ["All computers", "This computer", "Windows PC"])
-        self.assertIn('data-device="all" aria-pressed="true"', shown["html"])
+        self.assertEqual(re.findall(r">([^<]+)</option>", shown["html"]), ["All computers", "This computer", "Windows PC"])
+        self.assertIn('<option value="all" selected>', shown["html"])
         broken = data(device={"id": "aaaaaaaaaaaaaaaa"}, devices={WIN: {"name": "no data"}, "x": other(data=None)})
         self.assertTrue(self.page(broken)["elements"]["devices"]["hidden"])
 
@@ -633,7 +646,7 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(both["Active days"], "4")  # the same day on two computers is one day
 
     def test_picking_a_computer_shows_its_numbers_and_is_remembered(self):
-        result = self.page(synced(), clicks=[("devices", {"device": WIN})])
+        result = self.page(synced(), clicks=[("devices", {"value": WIN})])
         self.assertEqual(self.tiles(result)["Sessions"], "3")
         self.assertEqual(result["storage"]["cu.device"], WIN)
         self.assertIn("from Windows PC's Claude Code history only", result["elements"]["foot"]["text"])
@@ -652,7 +665,7 @@ class DeviceTests(unittest.TestCase):
 
     def test_a_choice_whose_computer_is_gone_falls_back_to_all(self):
         result = self.page(synced(), storage={"cu.device": "fedcba9876543210"})
-        self.assertIn('data-device="all" aria-pressed="true"', result["elements"]["devices"]["html"])
+        self.assertIn('<option value="all" selected>', result["elements"]["devices"]["html"])
         self.assertEqual(self.tiles(result)["Sessions"], "8")
 
     def test_codex_shows_only_this_computer(self):
