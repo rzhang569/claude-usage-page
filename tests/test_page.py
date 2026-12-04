@@ -691,12 +691,3 @@ class DeviceTests(unittest.TestCase):
         self.assertFalse(result["elements"]["devices"]["hidden"])
         self.assertNotIn("This computer", result["elements"]["devices"]["html"])
         self.assertEqual(self.tiles(result)["Sessions"], "3")
-
-    def test_the_sync_switch_is_the_cards_alone(self):
-        self.assertTrue(self.page(synced())["elements"]["syncseg"]["hidden"])
-        card = self.page(synced(sync={"on": True}))["elements"]
-        self.assertFalse(card["syncseg"]["hidden"])
-        self.assertEqual(card["syncbtn"]["text"], "⇄ Sync on")
-        self.assertIn("Click to stop", card["syncbtn"]["dataset"]["tip"])
-        off = self.page(synced(sync={"on": False}), language="zh-CN")["elements"]["syncbtn"]
-        self.assertEqual(off["text"], "⇄ 同步已关")

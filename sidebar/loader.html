@@ -29,9 +29,9 @@ const SERVER = "host:Claude_Usage_Page", TOOL = "get_usage", SAVE = "save_device
 const REPO = "https://github.com/rzhang569/claude-usage-page";
 const frame = document.getElementById("page"), note = document.getElementById("note");
 let shown = null, stop = null, current = null, mcpRef = null;
-// Device sync: what the other computers' usage looks like as last read from the user's Claude account,
-// and whether sync is on there. Both stay null until a sync has run (or can't run here).
-let devices = null, syncState = null;
+// Device sync: what the other computers' usage looks like as last read from the user's Claude account;
+// null until a sync has run (or when it can't run here).
+let devices = null;
 // What the extension's devices.json holds, as far as the card knows: the snapshot's copy, then each save.
 let saved = {};
 // Bumped whenever the card is taken down for good reason, so an answer still on its way from
@@ -76,7 +76,6 @@ function draw() {
   const data = Object.assign({}, current.data);
   // Other computers only as read from this account just now: the extension's copy may be another account's.
   if (data.device) data.devices = devices || {};
-  if (syncState) data.sync = { on: syncState.on };
   // Same escaping as build.py: no "<" at all, so the data can't end or open a script.
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
   frame.srcdoc = current.page.replace("/*__DATA__*/null", () => json);
@@ -199,18 +198,12 @@ async function syncOnce() {
   const col = await store();
   if (!col) return;  // signed out, or a card published without the data capability
   const docs = await list(col);
-  const on = !(isObj(docs.settings) && docs.settings.sync === false);
-  if (on && data.claude) await upload(col, docs, data);
-  // Off means no copies anywhere: any still there (a computer that was mid-upload, a delete that
-  // failed) go on every pass.
-  // Each delete on its own: one that fails doesn't stop the rest, or the off state below.
-  if (!on) await Promise.allSettled(Object.keys(docs).filter(id => id.startsWith("dev-")).map(id => timed(col.doc(id).delete())));
+  if (data.claude) await upload(col, docs, data);
   // Only copies read from this account stand in for one caught mid-write: the extension's saved
   // copy may be another account's.
-  const { others, partial } = on ? await gather(col, docs, data, devices || {}, Date.parse(data.generatedAt)) : { others: {}, partial: false };
-  const changed = stable(others) !== stable(devices || {}) || !syncState || syncState.on !== on;
+  const { others, partial } = await gather(col, docs, data, devices || {}, Date.parse(data.generatedAt));
+  const changed = stable(others) !== stable(devices || {});
   devices = others;
-  syncState = { on };
   if (changed) draw();
   // The browser page shows what the extension last saved: keep it in step, one call at a time
   // (a second call while Claude asks about the first would be cancelled).
@@ -231,38 +224,6 @@ async function sync() {
   if (again) { again = false; sync(); }
 }
 
-// The page's sync switch: off removes every computer's copy from the account, on starts again.
-// The switch answers the click at once; the account catches up behind it, and clicks meanwhile wait.
-let switching = false;
-async function setSync(on) {
-  if (switching) return;
-  switching = true;
-  const col = await store();
-  if (!col) { switching = false; return; }
-  const before = { devices, syncState };
-  syncState = { on };
-  if (!on) devices = {};
-  draw();
-  try {
-    await timed(col.doc("settings").set({ sync: on }));
-  } catch {  // nothing changed: show it as it was
-    ({ devices, syncState } = before);
-    draw();
-    switching = false;
-    return;
-  }
-  try {
-    // Separate documents, so all at once; any a failure leaves go on the next pass.
-    if (!on) await Promise.all(Object.keys(await list(col)).filter(id => id.startsWith("dev-")).map(id => timed(col.doc(id).delete())));
-  } catch { /* the next sync pass removes what's left */ }
-  switching = false;
-  sync();
-}
-
-window.addEventListener("message", e => {
-  if (e.source !== frame.contentWindow || !isObj(e.data) || e.data.cu !== "sync") return;
-  setSync(!!e.data.on);
-});
 
 // Denials take the data down (see watchTool in the mcp contract); passing trouble keeps it.
 function failed(error, mcp) {

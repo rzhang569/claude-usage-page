@@ -2,7 +2,7 @@
 // and prints what it showed. Input on stdin: {html, mcp: "none" | {events: [...]}, store}.
 // Each event is {data: payload} or {error: {code, message}}, delivered to the watch in order;
 // {click: label} presses that button on the note, {answer: payload} completes the oldest
-// call the card made with callTool, and {message: data} is a message from the drawn page.
+// call the card made with callTool, and {docs: {...}} replaces what the store holds.
 // store, if given, is the artifact's data for one signed-in user: {uid, docs: {id: body}}.
 const vm = require("vm");
 
@@ -20,7 +20,7 @@ function element() {
   };
 }
 const elements = { note: element(), page: element() };
-const watches = [], calls = [], called = [], writes = [], heard = [];
+const watches = [], calls = [], called = [], writes = [];
 let stopped = 0;
 const mcp = input.mcp === "none" ? null : {
   watchTool(server, tool, args, handler, options) {
@@ -31,13 +31,12 @@ const mcp = input.mcp === "none" ? null : {
   callTool: (server, tool, args) => { called.push({ server, tool, args }); return new Promise(resolve => calls.push(resolve)); },
 };
 let docs = input.store ? JSON.parse(JSON.stringify(input.store.docs || {})) : null;
-const failing = new Set((input.store && input.store.failDelete) || []);  // deletes the store refuses
 const copy = v => JSON.parse(JSON.stringify(v));
 const collection = {
   get: async () => ({ docs: Object.entries(docs).map(([id, body]) => ({ id, data: () => copy(body) })) }),
   doc: id => ({
     set: async body => { docs[id] = copy(body); writes.push(["set", id]); },
-    delete: async () => { if (failing.has(id)) throw new Error("refused"); delete docs[id]; writes.push(["delete", id]); },
+    delete: async () => { delete docs[id]; writes.push(["delete", id]); },
   }),
 };
 const db = input.store && {
@@ -48,7 +47,6 @@ const sandbox = {
   document: { getElementById: id => elements[id], createElement: () => element() },
   window: {
     claude: { use: async name => (name === "mcp" ? mcp : name === "db" ? db : name === "user" ? user : null) },
-    addEventListener: (type, fn) => { if (type === "message") heard.push(fn); },
   },
   location: { reload() {} },
   setTimeout, clearTimeout, JSON, console,
@@ -61,8 +59,6 @@ setTimeout(async () => {
     if (ev.docs) docs = copy(ev.docs);  // another computer wrote meanwhile
     else if (ev.click) elements.note.children.find(c => c.textContent === ev.click).listeners.click();
     else if (ev.answer) calls.shift()({ payload: ev.answer });
-    else if (ev.message) for (let i = 0; i < (ev.repeat || 1); i++)  // repeat: clicks before the card can answer
-      for (const fn of heard) fn({ source: ev.from === "elsewhere" ? {} : elements.page.contentWindow, data: ev.message });
     else for (const w of watches.filter(w => w.live)) w.handler(ev.data ? { type: "data", result: { payload: ev.data } } : { type: "error", error: ev.error });
     await new Promise(r => setTimeout(r, 5));
   }

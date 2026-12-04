@@ -117,7 +117,6 @@
         <button data-source="codex">Codex</button>
       </div>
       <div class="seg" id="devices" hidden></div>
-      <div class="seg" id="syncseg" hidden><button id="syncbtn"></button></div>
       <div class="seg" id="costseg"><button id="costbtn" aria-label="API cost estimate">$ API cost</button></div>
       <div class="seg" id="langseg"><button id="language" class="cycle"></button></div>
       <div class="seg"><button id="appearance" class="cycle"></button></div>
@@ -670,9 +669,6 @@ const EN = {
       : `from ${v.count} computers' ${TOOL[source]} history` + v.others.map(([n, d]) => ` · ${n} as of ${EN.stamp(d)}`).join("");
   },
   allDevices: "All computers", here: "This computer",
-  sync: on => on ? "⇄ Sync on" : "⇄ Sync off", syncLabel: "Device sync",
-  syncTip: on => on ? "Your Claude Code usage is shared with your other computers through your Claude account. Click to stop and remove it."
-    : "Click to share your Claude Code usage with your other computers through your Claude account.",
 };
 const ZH = {
   total: "累计 Token 数", peak: "Token 单日峰值", task: "最长任务用时", longest: "最长连续天数", current: "当前连续天数",
@@ -720,9 +716,6 @@ const ZH = {
       : `统计 ${v.count} 台电脑的 ${TOOL[source]} 记录` + v.others.map(([n, d]) => ` · ${n} 截至 ${ZH.stamp(d)}`).join("");
   },
   allDevices: "全部电脑", here: "这台电脑",
-  sync: on => on ? "⇄ 同步已开" : "⇄ 同步已关", syncLabel: "设备同步",
-  syncTip: on => on ? "你的 Claude Code 用量正通过你的 Claude 账号同步到你的其他电脑。点击停止并删除已同步的数据。"
-    : "点击后，你的 Claude Code 用量会通过你的 Claude 账号同步到你的其他电脑。",
 };
 let P = EN;  // the page's words; draw() picks them
 
@@ -791,15 +784,6 @@ function draw() {
   if (!devices.hidden) devices.innerHTML = [["all", P.allDevices], ...(LOCAL ? [["here", P.here]] : []),
     ...OTHERS.map(([id, d]) => [id, d.name.slice(0, 40)])]
     .map(([k, label]) => `<button data-device="${esc(k)}" aria-pressed="${k === device}">${esc(label)}</button>`).join("");
-  // The sidebar card's own switch for device sync; the browser page has none.
-  const syncButton = document.getElementById("syncbtn");
-  document.getElementById("syncseg").hidden = !ALL.sync;
-  if (ALL.sync) {
-    syncButton.textContent = P.sync(ALL.sync.on);
-    syncButton.setAttribute("aria-pressed", !!ALL.sync.on);
-    syncButton.setAttribute("aria-label", P.syncLabel);
-    syncButton.dataset.tip = P.syncTip(ALL.sync.on);
-  }
   document.documentElement.classList.toggle("profile", isProfile);
   document.documentElement.classList.toggle("blue", theme === "blue" && !isProfile);
   document.documentElement.classList.toggle("dark", isDark() && !isProfile);
@@ -852,10 +836,6 @@ document.getElementById("appearance").addEventListener("click", () => {
   appearance = order[(order.indexOf(appearance) + 1) % order.length];
   keep("cu.appearance", appearance);
   draw();
-});
-document.getElementById("syncbtn").addEventListener("click", () => {
-  // The card that drew this page saves the choice in the user's Claude account and draws it again.
-  try { parent.postMessage({ cu: "sync", on: !ALL.sync.on }, "*"); } catch {}
 });
 document.getElementById("costbtn").addEventListener("click", () => {
   showCost = !showCost;
