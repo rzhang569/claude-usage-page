@@ -5,7 +5,9 @@ shows (it keeps days whose transcripts Claude Code has since cleaned up).
 Anything after that file was last written comes from
 ~/.claude/projects/**/*.jsonl. Both are only read. A parse cache next to this
 script keeps what it has seen, so later cleanups lose nothing. index.html, and
-the same data as data.json for the optional sidebar extension, are written next to this script. Nothing leaves the computer; deleting this folder
+the same data as data.json for the optional sidebar extension, are written next to this script, with
+device.json (this computer's id and name). Other computers' usage comes from devices.json, which the
+sidebar card saves there through its extension. This script sends nothing anywhere; deleting this folder
 removes everything.
 
 Codex comes from ~/.codex/sessions/**/*.jsonl, plus its state database for
@@ -20,8 +22,10 @@ import glob
 import json
 import os
 import pathlib
+import platform
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 
@@ -38,6 +42,9 @@ OUT = os.path.join(HERE, "index.html")
 SNAPSHOT = os.path.join(HERE, "data.json")  # the same data on its own, for the sidebar extension
 TEMPLATE = os.path.join(HERE, "template.html")
 PRICING = os.path.join(HERE, "pricing.json")
+DEVICE = os.path.join(HERE, "device.json")  # this computer's id and name for the sidebar card's device sync
+DEVICES = os.path.join(HERE, "devices.json")  # the other computers' usage, as the sidebar card last saved it
+DEVICE_ID = re.compile(r"^[0-9a-f]{16}$")
 CACHE_VERSION = 4
 TAIL = 256  # bytes checked to tell a transcript appended to from one rewritten (only their hash is kept)
 COPY_WINDOW = 5  # seconds: a fork's copy of its parent's history is written within this of the fork
@@ -697,6 +704,79 @@ def replace(src, dst):
             time.sleep(0.1)
 
 
+def machine_key():
+    """A fingerprint of the computer itself (hashed), so a device.json carried to a new computer with the
+    home folder isn't taken as that computer's own. None when the system doesn't say."""
+    raw = None
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
+                                 capture_output=True, text=True, timeout=5).stdout
+            found = re.search(r'"IOPlatformUUID" = "([^"]+)"', out)
+            raw = found and found.group(1)
+        elif sys.platform == "win32":
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+                                winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+                raw = str(winreg.QueryValueEx(key, "MachineGuid")[0])
+        else:
+            for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+                if os.path.exists(path):
+                    with open(path, encoding="utf-8") as f:
+                        raw = f.read().strip()
+                    break
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raw = None
+    return hashlib.sha256(("claude-usage-page:" + raw).encode()).hexdigest()[:16] if raw else None
+
+
+def this_device():
+    """This computer's id and name, made once. The id tells its usage apart from other computers'."""
+    key = machine_key()
+
+    def mine(held):
+        return (isinstance(held, dict) and isinstance(held.get("id"), str) and bool(DEVICE_ID.match(held["id"]))
+                and (not key or held.get("machine") in (None, key)))
+
+    held = load_json(DEVICE, None)
+    if not mine(held):
+        fresh = {"id": os.urandom(8).hex(), "name": platform.node().split(".")[0] or "This computer", "machine": key}
+        try:
+            # Exclusive create: two builds at once must not each give the computer a different id.
+            with open(DEVICE, "x", encoding="utf-8") as f:
+                json.dump(fresh, f)
+            held = fresh
+        except FileExistsError:
+            other = load_json(DEVICE, None)
+            if mine(other):
+                held = other
+            else:  # damaged, or another computer's (copied over with the home folder): replace it
+                write_atomically(DEVICE, json.dumps(fresh))
+                held = fresh
+    elif key and held.get("machine") is None:
+        held = {**held, "machine": key}
+        write_atomically(DEVICE, json.dumps(held))
+    name = held.get("name") if isinstance(held.get("name"), str) and held["name"].strip() else "This computer"
+    return {"id": held["id"], "name": name.strip()[:60], "platform": sys.platform}
+
+
+def valid_device(entry):
+    """One other computer's usage as devices.json keeps it: the shape the page reads, nothing else."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+        return False
+    data = entry.get("data")
+    return (isinstance(data, dict) and isinstance(data.get("today"), str)
+            and all(isinstance(data.get(k), dict) for k in ("days", "hours", "models", "totals", "tasks")))
+
+
+def other_devices(own_id):
+    held = load_json(DEVICES, None)
+    devices = held.get("devices") if isinstance(held, dict) else None
+    if not isinstance(devices, dict):
+        return {}
+    return {k: v for k, v in devices.items() if DEVICE_ID.match(str(k)) and k != own_id and valid_device(v)}
+
+
 def refresh(files, paths, parser, needs=NEEDS):
     """Parse new or changed files, and return the ones that couldn't be read. Files deleted since
     stay in the cache on purpose."""
@@ -928,6 +1008,8 @@ def main():
     except Exception as error:  # Trouble with Codex's files must not take the Claude Code page down.
         print(f"skipped Codex: {error!r}", file=sys.stderr)
         data["codex"] = None
+    data["device"] = this_device()
+    data["devices"] = other_devices(data["device"]["id"])
     if not os.path.isdir(BASE):
         # Its folder is gone: the history stays in the cache in case it comes back, but the page
         # and the sidebar extension, which hands data.json to whatever calls it, leave it out.

@@ -589,3 +589,114 @@ class PageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+WIN = "0123456789abcdef"
+
+
+def other(**changes):
+    """Another computer's Claude Code usage, as the sidebar card synced it."""
+    return {"name": "Windows PC", "platform": "win32", "generatedAt": "2026-01-01T09:30:00",
+            "data": {"today": "2026-01-01",
+                     "days": {"2026-01-01": {"m": 8, "tm": {OPUS: 1000}, "sp": [100, 100, 300, 500], "sc": 3}},
+                     "hours": {"2026-01-01": [0] * 3 + [10] + [0] * 20}, "models": {OPUS: [100, 100, 300, 500]},
+                     "totals": {"sessions": 3, "messages": 8}, "tasks": {"2026-01-01": 7200}, "estimated": False,
+                     "partialBefore": None}, **changes}
+
+
+def synced(**changes):
+    return data(device={"id": "aaaaaaaaaaaaaaaa", "name": "Mac", "platform": "darwin"}, devices={WIN: other()}, **changes)
+
+
+@unittest.skipUnless(shutil.which("node"), "needs Node to run the page's script")
+class DeviceTests(unittest.TestCase):
+    page, tiles = PageTests.page, PageTests.tiles
+
+    def test_device_buttons_appear_only_with_other_computers(self):
+        self.assertTrue(self.page()["elements"]["devices"]["hidden"])
+        shown = self.page(synced())["elements"]["devices"]
+        self.assertFalse(shown["hidden"])
+        self.assertEqual(re.findall(r">([^<]+)</button>", shown["html"]), ["All computers", "This computer", "Windows PC"])
+        self.assertIn('data-device="all" aria-pressed="true"', shown["html"])
+        broken = data(device={"id": "aaaaaaaaaaaaaaaa"}, devices={WIN: {"name": "no data"}, "x": other(data=None)})
+        self.assertTrue(self.page(broken)["elements"]["devices"]["hidden"])
+
+    def test_all_computers_add_up(self):
+        here = self.tiles(self.page(synced(), storage={"cu.device": "here"}))
+        win = self.tiles(self.page(synced(), storage={"cu.device": WIN}))
+        both = self.tiles(self.page(synced()))
+        self.assertEqual((here["Sessions"], win["Sessions"], both["Sessions"]), ("5", "3", "8"))
+        self.assertEqual((here["Messages"], win["Messages"], both["Messages"]), ("27", "8", "35"))
+        self.assertEqual(both["Longest task"], "2h 0m")  # the longest on any computer, not a sum
+        self.assertEqual(both["Peak hour"], "3 AM")  # hours of day add up across computers
+        self.assertEqual(here["Peak hour"], "6 PM")
+        self.assertEqual(both["Active days"], "4")  # the same day on two computers is one day
+
+    def test_picking_a_computer_shows_its_numbers_and_is_remembered(self):
+        result = self.page(synced(), clicks=[("devices", {"device": WIN})])
+        self.assertEqual(self.tiles(result)["Sessions"], "3")
+        self.assertEqual(result["storage"]["cu.device"], WIN)
+        self.assertIn("from Windows PC's Claude Code history only", result["elements"]["foot"]["text"])
+        self.assertIn("Jan 1, 9:30 AM", result["elements"]["foot"]["text"])  # when that computer last built it
+
+    def test_the_footer_says_which_computers_the_numbers_come_from(self):
+        foot = self.page(synced())["elements"]["foot"]["text"]
+        self.assertIn("from 2 computers' Claude Code history · Windows PC as of Jan 1, 9:30 AM", foot)
+        here = self.page(synced(), storage={"cu.device": "here"})["elements"]["foot"]["text"]
+        self.assertIn("from this computer's Claude Code history only", here)
+        profile = self.page(synced(), storage={"cu.style": "profile"})["elements"]["pfoot"]["text"]
+        self.assertIn("2 computers", profile)
+        zh = self.page(synced(), language="zh-CN")
+        self.assertIn("全部电脑", zh["elements"]["devices"]["html"])
+        self.assertIn("统计 2 台电脑的 Claude Code 记录", zh["elements"]["foot"]["text"])
+
+    def test_a_choice_whose_computer_is_gone_falls_back_to_all(self):
+        result = self.page(synced(), storage={"cu.device": "fedcba9876543210"})
+        self.assertIn('data-device="all" aria-pressed="true"', result["elements"]["devices"]["html"])
+        self.assertEqual(self.tiles(result)["Sessions"], "8")
+
+    def test_codex_shows_only_this_computer(self):
+        result = self.page(synced(codex=CODEX), search="?source=codex")
+        self.assertTrue(result["elements"]["devices"]["hidden"])
+        self.assertIn("from this computer's Codex history only", result["elements"]["foot"]["text"])
+
+    def test_another_computers_name_never_becomes_markup(self):
+        result = self.page(data(device={"id": "aaaaaaaaaaaaaaaa"}, devices={WIN: other(name='<img src=x onerror="1">')}))
+        self.assertIn("&lt;img src=x onerror=&quot;1&quot;&gt;", result["elements"]["devices"]["html"])
+        self.assertNotIn("<img", result["elements"]["devices"]["html"])
+
+    def test_another_computers_numbers_are_only_ever_numbers(self):
+        bad = '1" onmouseover="x'
+        day = {"m": bad, "tm": {OPUS: bad}, "sp": [bad, 0, 0, 0], "sc": bad, "c": {OPUS: bad}}
+        result = self.page(data(device={"id": "aaaaaaaaaaaaaaaa"}, devices={WIN: other(data={**other()["data"],
+            "days": {"2026-01-01": day}, "totals": {"sessions": "3", "messages": bad}})}),
+            storage={"cu.device": WIN})
+        for box in ("heat", "tiles", "meta"):
+            self.assertNotIn("onmouseover", result["elements"][box]["html"])
+        self.assertEqual(self.tiles(result)["Sessions"], "3")
+
+    def test_all_computers_split_tokens_each_by_its_own_mix(self):
+        # The other computer kept that day only as a per-model total, and its own mix is all output.
+        win = other(data={**other()["data"], "days": {"2026-01-01": {"m": 8, "tm": {OPUS: 1000}, "sp": None, "sc": 3}},
+                          "models": {OPUS: [0, 1000, 0, 0]}})
+        both = data(device={"id": "aaaaaaaaaaaaaaaa", "name": "Mac", "platform": "darwin"}, devices={WIN: win})
+        split = {d: self.page(both, storage={"cu.device": d, "cu.range": "7"})["elements"]["split"]["text"]
+                 for d in ("here", WIN, "all")}
+        self.assertEqual(split["here"], "≈ Input 600 · Output 600 · Cache read 3.0k · Cache write 1.8k")
+        self.assertEqual(split[WIN], "≈ Input 0 · Output 1.0k · Cache read 0 · Cache write 0")
+        self.assertEqual(split["all"], "≈ Input 600 · Output 1.6k · Cache read 3.0k · Cache write 1.8k")
+
+    def test_with_no_claude_code_here_the_other_computers_still_show(self):
+        result = self.page(synced(claude=False, codex=CODEX))
+        self.assertFalse(result["elements"]["devices"]["hidden"])
+        self.assertNotIn("This computer", result["elements"]["devices"]["html"])
+        self.assertEqual(self.tiles(result)["Sessions"], "3")
+
+    def test_the_sync_switch_is_the_cards_alone(self):
+        self.assertTrue(self.page(synced())["elements"]["syncseg"]["hidden"])
+        card = self.page(synced(sync={"on": True}))["elements"]
+        self.assertFalse(card["syncseg"]["hidden"])
+        self.assertEqual(card["syncbtn"]["text"], "⇄ Sync on")
+        self.assertIn("Click to stop", card["syncbtn"]["dataset"]["tip"])
+        off = self.page(synced(sync={"on": False}), language="zh-CN")["elements"]["syncbtn"]
+        self.assertEqual(off["text"], "⇄ 同步已关")

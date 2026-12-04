@@ -9,3 +9,5 @@ dist/
 .DS_Store
 __pycache__/
 !docs/index.html
+device.json
+devices.json
