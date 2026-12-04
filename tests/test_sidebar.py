@@ -421,6 +421,17 @@ class SyncTests(unittest.TestCase):
         other = {**again, "data": {**again["data"], "days": {**past, "2026-11-30": {"m": 1, "tm": {"claude-opus-5-5": 6}, "sc": 1}}}}
         shown = self.show({"events": [{"data": {"data": here}}]}, {"uid": "u1", "docs": stored(OLD, other)})
         self.assertEqual(list(self.drawn(shown)["devices"]), [OLD])
+        # Built a day later than its last active day, with more tokens that day: not this computer's past.
+        later = {**again, "data": {**again["data"], "today": "2026-12-05",
+                 "days": {**past, "2026-12-04": {"m": 2, "tm": {"claude-opus-5-5": 99}, "sc": 1}}}}
+        shown = self.show({"events": [{"data": {"data": here}}]}, {"uid": "u1", "docs": stored(OLD, later)})
+        self.assertEqual(list(self.drawn(shown)["devices"]), [OLD])
+        # A summary the store won't delete stays whole, months included, and keeps counting.
+        shown = self.show({"events": [{"data": {"data": here}}, {"answer": {"saved": 1}}]},
+                          {"uid": "u1", "docs": {**stored(OLD, again), **stored(WIN, OTHER)}, "failDelete": [f"dev-{OLD}"]})
+        self.assertEqual(sorted(k for k in shown["store"]["docs"] if k.startswith(f"dev-{OLD}")),
+                         [f"dev-{OLD}", f"dev-{OLD}~2026-11", f"dev-{OLD}~2026-12"])
+        self.assertEqual(sorted(shown["called"][0]["args"]["devices"]), sorted([OLD, WIN]))
         # Busier than this computer in one hour of its last day: kept too.
         busy = {**again, "data": {**again["data"], "hours": {"2026-12-04": [0] * 23 + [5]}}}
         shown = self.show({"events": [{"data": {"data": here}}]}, {"uid": "u1", "docs": stored(OLD, busy)})
@@ -460,6 +471,10 @@ class SyncTests(unittest.TestCase):
         events = [{"data": {"data": local()}}, {"refuse": {"code": "cancelled"}}, {"wait": 30}, {"answer": {"saved": 1}}]
         shown = self.show({"events": events}, {"uid": "u1", "docs": stored(WIN, OTHER)})
         self.assertEqual([c["tool"] for c in shown["called"]], ["save_devices", "save_devices"])
+        # A "no" from the user isn't asked again.
+        no = self.show({"events": [{"data": {"data": local()}}, {"refuse": {"code": "approval_denied"}}, {"wait": 90}]},
+                       {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual(len(no["called"]), 1)
         # Once saved, nothing more to send.
         later = self.show({"events": events + [{"wait": 30}]}, {"uid": "u1", "docs": stored(WIN, OTHER)})
         self.assertEqual(len(later["called"]), 2)

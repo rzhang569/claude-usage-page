@@ -67,14 +67,17 @@
     font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: pre-wrap; max-width: calc(100vw - 16px); box-sizing: border-box; }
   .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
   .top h1 { margin: 0; }
-  .switches { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  /* Keeps to the right, even under the title or wrapped: the menu below opens leftward from the gear. */
+  .switches { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: center;
+    margin-left: auto; min-width: 0; max-width: 100%; }
+  .switches .seg button { white-space: nowrap; }
   .pick { font: inherit; font-weight: 500; color: var(--ink); background: var(--tile); border: 0; border-radius: 9px;
-    padding: 6px 10px; max-width: 220px; cursor: pointer; }
+    padding: 6px 10px; max-width: 220px; min-width: 96px; flex: 0 1 auto; text-overflow: ellipsis; cursor: pointer; }
   .menu { position: relative; }
   .panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: flex; flex-direction: column;
     align-items: stretch; gap: 8px; padding: 10px 12px; background: var(--card); border: 1px solid var(--line);
-    border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.14); width: max-content; }
-  .panel .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+    border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.14); width: max-content; max-width: calc(100vw - 24px); }
+  .panel .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px; }
   .panel .row:has(> .seg[hidden]) { display: none; }
   .panel .lab { color: var(--muted); font-size: 13px; }
   #gear { font-size: 16px; line-height: 1; padding: 5px 9px; }
