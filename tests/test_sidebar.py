@@ -1,6 +1,7 @@
 """The optional Claude Desktop sidebar card: its build, its extension and its loader."""
 import hashlib
 import http.server
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,24 @@ class BuildTests(unittest.TestCase):
         # The embedded template can't end the loader's own script early.
         self.assertNotIn("</script", literal)
         self.assertEqual(card.count("</script>"), 1)
+
+    def test_build_says_how_to_install_the_extension_on_each_system(self):
+        temp = tempfile.TemporaryDirectory()
+        with temp as out:
+            result = subprocess.run([sys.executable, str(ROOT / "sidebar" / "make.py"), out], check=True,
+                                    capture_output=True, text=True, timeout=30)
+            package = str(Path(out).resolve() / "claude-usage-page.mcpb")
+        self.assertIn(f'"{package}"', result.stdout)
+        spec = importlib.util.spec_from_file_location("make", ROOT / "sidebar" / "make.py")
+        make = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(make)
+        self.assertIn('open -a Claude "/x/claude-usage-page.mcpb"', make.install_hint("/x/claude-usage-page.mcpb", "darwin"))
+        # Double-clicking a .mcpb doesn't reach the Windows app; its command-line entry point does.
+        windows = make.install_hint(r"C:\新建文件夹\claude-usage-page.mcpb", "win32")
+        self.assertIn(r'& "$env:LOCALAPPDATA\Microsoft\WindowsApps\claude-desktop.exe" "C:\新建文件夹\claude-usage-page.mcpb"',
+                      windows)
+        self.assertIn("Claude running", windows)
+        self.assertIn("Claude app", make.install_hint("/x/claude-usage-page.mcpb", "linux"))
 
     def test_extension_package_holds_exactly_the_manifest_icon_and_server(self):
         with built() as out, zipfile.ZipFile(Path(out) / "claude-usage-page.mcpb") as z:
