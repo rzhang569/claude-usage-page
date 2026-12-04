@@ -116,6 +116,8 @@
         <button data-source="claude">Claude Code</button>
         <button data-source="codex">Codex</button>
       </div>
+      <div class="seg" id="devices" hidden></div>
+      <div class="seg" id="syncseg" hidden><button id="syncbtn"></button></div>
       <div class="seg" id="costseg"><button id="costbtn" aria-label="API cost estimate">$ API cost</button></div>
       <div class="seg" id="langseg"><button id="language" class="cycle"></button></div>
       <div class="seg"><button id="appearance" class="cycle"></button></div>
@@ -183,8 +185,36 @@
 <div id="tip" hidden></div>
 <script>
 const ALL = /*__DATA__*/null;
-// A tool with no history on this computer doesn't appear at all.
-const SOURCES = { claude: ALL.claude || !ALL.codex ? ALL : null, codex: ALL.codex };
+// Claude Code usage of the user's other computers, as the sidebar card last synced it.
+const HERE = ALL.device && ALL.device.id;
+// Another computer's numbers are taken as numbers only: nothing in them can reach the page as markup.
+const isObj = v => !!v && typeof v === "object" && !Array.isArray(v);
+const num = v => Number.isFinite(+v) ? +v : 0;
+const nums = a => Array.isArray(a) ? a.map(num) : [];
+const each = (o, f) => isObj(o) ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)])) : {};
+function cleanDay(d) {
+  d = isObj(d) ? d : {};
+  const out = { m: num(d.m), sc: num(d.sc), tm: each(d.tm, num), sp: Array.isArray(d.sp) ? nums(d.sp) : null };
+  if (isObj(d.ms)) out.ms = each(d.ms, nums);
+  if (isObj(d.c)) out.c = each(d.c, num);
+  if (isObj(d.um)) out.um = each(d.um, num);
+  if (d.ct) out.ct = num(d.ct);
+  if (d.u) out.u = num(d.u);
+  return out;
+}
+function cleanOther(d) {
+  const x = d.data;
+  return { name: d.name, generatedAt: String(d.generatedAt || ""), data: {
+    today: x.today, estimated: !!x.estimated, partialBefore: /^\d{4}-\d{2}-\d{2}$/.test(x.partialBefore) ? x.partialBefore : null,
+    days: each(x.days, cleanDay), hours: each(x.hours, nums), models: each(x.models, nums), tasks: each(x.tasks, num),
+    totals: { sessions: num(x.totals.sessions), messages: num(x.totals.messages) } } };
+}
+const OTHERS = Object.entries(ALL.devices || {}).filter(([id, d]) => id !== HERE && d && typeof d.name === "string" &&
+  d.data && /^\d{4}-\d{2}-\d{2}$/.test(d.data.today) && ["days", "hours", "models", "totals", "tasks"].every(k => isObj(d.data[k])))
+  .map(([id, d]) => [id, cleanOther(d)]).sort((a, b) => a[1].name.localeCompare(b[1].name));
+// A tool with no history on this computer doesn't appear at all, unless another computer has some.
+const LOCAL = ALL.claude || !ALL.codex && !OTHERS.length ? Object.assign({}, ALL, { partialBefore: ALL.pricing && ALL.pricing.partialBefore }) : null;
+const SOURCES = { claude: LOCAL || (OTHERS.length ? {} : null), codex: ALL.codex };
 const TOOL = { claude: "Claude Code", codex: "Codex" };
 
 const BOOKS = [
@@ -222,6 +252,7 @@ let language = pick("cu.lang", "auto");
 if (!["auto", "en", "zh"].includes(language)) language = "auto";
 let mode = pick("cu.mode", "daily");
 let showCost = pick("cu.cost", "on") !== "off";
+let device = pick("cu.device", "all");
 let source = new URLSearchParams(location.search).get("source") || pick("cu.source", "claude");
 if (!SOURCES[source]) source = SOURCES.claude ? "claude" : "codex";
 let DATA;
@@ -290,8 +321,57 @@ function hourLabel(h) {
 
 let today, allDates, firstDay, RATIO, RANKED, hasPrices;
 
+// Several computers' Claude Code usage as one: counts add up, the longest task is the longest of any.
+function combine(parts) {
+  if (parts.length === 1) return parts[0];
+  const add = (a, b) => a ? a.map((v, i) => v + (b[i] || 0)) : b.slice();
+  const merge = (into, from, f) => { for (const [k, v] of Object.entries(from || {})) into[k] = f(into[k], v); };
+  const plus = (a, b) => (a || 0) + b;
+  const out = { days: {}, hours: {}, models: {}, totals: { sessions: 0, messages: 0 }, tasks: {}, estimated: false,
+    today: parts.map(p => p.today).sort().pop(), partialBefore: parts.map(p => p.partialBefore).filter(Boolean).sort().pop() || null };
+  for (const p of parts) {
+    // A day kept only as a per-model total is split by that computer's own mix, as its own view does.
+    const mix = Object.fromEntries(Object.entries(p.models).map(([m, c]) => { const t = sum(c) || 1; return [m, c.map(v => v / t)]; }));
+    for (const [k, d] of Object.entries(p.days)) {
+      const o = out.days[k] || (out.days[k] = { m: 0, tm: {}, sp: [0, 0, 0, 0], sc: 0 });
+      o.m += d.m || 0;
+      o.sc += d.sc || 0;
+      merge(o.tm, d.tm, plus);
+      o.sp = o.sp && d.sp ? add(o.sp, d.sp) : null;
+      for (const [m, v] of Object.entries(d.tm)) {
+        const exact = (d.ms && d.ms[m]) || [0, 0, 0, 0], rest = v - sum(exact);
+        const split = rest > 0 ? add(exact, (mix[m] || [0, 0, 0, 1]).map(x => x * rest)) : exact;
+        if (rest > 0) o.g = true;
+        const ms = o.ms || (o.ms = {});
+        ms[m] = add(ms[m], split);
+      }
+      if (d.c) merge(o.c || (o.c = {}), d.c, plus);
+      if (d.um) merge(o.um || (o.um = {}), d.um, plus);
+      if (d.ct) o.ct = (o.ct || 0) + d.ct;
+      if (d.u) o.u = (o.u || 0) + d.u;
+    }
+    merge(out.hours, p.hours, add);
+    merge(out.models, p.models, add);
+    out.totals.sessions += p.totals.sessions || 0;
+    out.totals.messages += p.totals.messages || 0;
+    merge(out.tasks, p.tasks, (a, b) => Math.max(a || 0, b));
+    out.estimated = out.estimated || !!p.estimated;
+  }
+  return out;
+}
+
+// The Claude Code usage the device buttons pick: this computer, another one, or all of them.
+function claudeView() {
+  if (!OTHERS.length) return LOCAL;
+  const other = OTHERS.find(([id]) => id === device);
+  if (other) return other[1].data;
+  if (device === "here" && LOCAL) return LOCAL;
+  device = "all";
+  return combine([LOCAL, ...OTHERS.map(([, d]) => d.data)].filter(Boolean));
+}
+
 function load() {
-  DATA = SOURCES[source];
+  DATA = source === "claude" ? claudeView() : SOURCES[source];
   today = parse(DATA.today);
   allDates = Object.keys(DATA.days).sort();
   hasPrices = !!ALL.pricing && Object.values(DATA.days).some(d => d.c || d.u);
@@ -331,7 +411,7 @@ function compute() {
       const acc = models[name] || (models[name] = [0, 0, 0, 0]);
       // The day's own split for the model where it's known; the rest by its all-time mix (≈).
       const exact = (d.ms && d.ms[m]) || [0, 0, 0, 0], rest = v - sum(exact);
-      if (rest > 0) guessed = true;
+      if (rest > 0 || d.g) guessed = true;
       exact.forEach((x, i) => acc[i] += x);
       splitOf(m, Math.max(0, rest)).forEach((x, i) => acc[i] += x);
     }
@@ -523,7 +603,7 @@ function drawModels(s) {
 const priced = () => showCost && hasPrices;
 // The last day of Claude Code history priced only from the transcripts that survive, if the range reaches it.
 function partlyEstimated(s) {
-  const before = source === "claude" && ALL.pricing && ALL.pricing.partialBefore;
+  const before = source === "claude" && DATA.partialBefore;
   return before && s.keys.some(k => k <= before) ? P.date(parse(before)) : "";
 }
 const dayTokens = k => DATA.days[k] ? sum(Object.values(DATA.days[k].tm)) : 0;
@@ -583,7 +663,16 @@ const EN = {
   splitNote: "Input / output / cache columns are estimated for days whose history only kept a per-model total.",
   costNote: d => `API cost through ${d} comes from the transcripts still on this computer and may miss some usage.`,
   floorTip: "Some of this model's tokens couldn't be priced, so this is a floor", notPriced: "not priced",
-  origin: () => `from this computer's ${TOOL[source]} history only`,
+  origin: () => {
+    const v = viewOf();
+    return v.kind === "here" ? `from this computer's ${TOOL[source]} history only`
+      : v.kind === "one" ? `from ${v.name}'s ${TOOL[source]} history only`
+      : `from ${v.count} computers' ${TOOL[source]} history` + v.others.map(([n, d]) => ` · ${n} as of ${EN.stamp(d)}`).join("");
+  },
+  allDevices: "All computers", here: "This computer",
+  sync: on => on ? "⇄ Sync on" : "⇄ Sync off", syncLabel: "Device sync",
+  syncTip: on => on ? "Your Claude Code usage is shared with your other computers through your Claude account. Click to stop and remove it."
+    : "Click to share your Claude Code usage with your other computers through your Claude account.",
 };
 const ZH = {
   total: "累计 Token 数", peak: "Token 单日峰值", task: "最长任务用时", longest: "最长连续天数", current: "当前连续天数",
@@ -624,9 +713,27 @@ const ZH = {
   splitNote: "部分日期只保留了各模型的 Token 总数，这些日期的输入、输出和缓存用量均为估算值。",
   costNote: d => `截至 ${d} 的费用仅根据本机留存的对话记录估算，可能遗漏部分用量。`,
   floorTip: "仅计入可估价的部分，实际费用可能更高。", notPriced: "未计价",
-  origin: () => `仅统计这台电脑的 ${TOOL[source]} 记录`,
+  origin: () => {
+    const v = viewOf();
+    return v.kind === "here" ? `仅统计这台电脑的 ${TOOL[source]} 记录`
+      : v.kind === "one" ? `仅统计 ${v.name} 的 ${TOOL[source]} 记录`
+      : `统计 ${v.count} 台电脑的 ${TOOL[source]} 记录` + v.others.map(([n, d]) => ` · ${n} 截至 ${ZH.stamp(d)}`).join("");
+  },
+  allDevices: "全部电脑", here: "这台电脑",
+  sync: on => on ? "⇄ 同步已开" : "⇄ 同步已关", syncLabel: "设备同步",
+  syncTip: on => on ? "你的 Claude Code 用量正通过你的 Claude 账号同步到你的其他电脑。点击停止并删除已同步的数据。"
+    : "点击后，你的 Claude Code 用量会通过你的 Claude 账号同步到你的其他电脑。",
 };
 let P = EN;  // the page's words; draw() picks them
+
+// What the footer says the numbers come from, and when they were built.
+function viewOf() {
+  const one = OTHERS.find(([id]) => id === device);
+  if (source !== "claude" || !OTHERS.length || device === "here") return { kind: "here", stamp: new Date(ALL.generatedAt) };
+  if (one) return { kind: "one", name: one[1].name, stamp: new Date(one[1].generatedAt || one[1].data.today) };
+  return { kind: "all", count: OTHERS.length + (LOCAL ? 1 : 0), stamp: new Date(ALL.generatedAt),
+    others: OTHERS.map(([, d]) => [d.name, new Date(d.generatedAt || d.data.today)]) };
+}
 
 function drawProfile() {
   const name = ALL.user || "you";
@@ -679,6 +786,20 @@ function draw() {
   document.getElementById("title").textContent = P.heading();
   document.getElementById("sources").hidden = !(SOURCES.claude && SOURCES.codex);
   document.querySelectorAll("#sources button").forEach(b => b.setAttribute("aria-pressed", b.dataset.source === source));
+  const devices = document.getElementById("devices");
+  devices.hidden = source !== "claude" || !OTHERS.length;
+  if (!devices.hidden) devices.innerHTML = [["all", P.allDevices], ...(LOCAL ? [["here", P.here]] : []),
+    ...OTHERS.map(([id, d]) => [id, d.name.slice(0, 40)])]
+    .map(([k, label]) => `<button data-device="${esc(k)}" aria-pressed="${k === device}">${esc(label)}</button>`).join("");
+  // The sidebar card's own switch for device sync; the browser page has none.
+  const syncButton = document.getElementById("syncbtn");
+  document.getElementById("syncseg").hidden = !ALL.sync;
+  if (ALL.sync) {
+    syncButton.textContent = P.sync(ALL.sync.on);
+    syncButton.setAttribute("aria-pressed", !!ALL.sync.on);
+    syncButton.setAttribute("aria-label", P.syncLabel);
+    syncButton.dataset.tip = P.syncTip(ALL.sync.on);
+  }
   document.documentElement.classList.toggle("profile", isProfile);
   document.documentElement.classList.toggle("blue", theme === "blue" && !isProfile);
   document.documentElement.classList.toggle("dark", isDark() && !isProfile);
@@ -708,7 +829,7 @@ function draw() {
   document.querySelectorAll("#modes button").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === mode));
   if (isProfile) {
     drawProfile();
-    document.getElementById("pfoot").textContent = P.updated(P.stamp(new Date(ALL.generatedAt)));
+    document.getElementById("pfoot").textContent = P.updated(P.stamp(viewOf().stamp));
     return;
   }
   document.querySelectorAll("#tabs button").forEach(b => { b.textContent = P[b.dataset.tab]; b.setAttribute("aria-pressed", b.dataset.tab === tab); });
@@ -717,10 +838,10 @@ function draw() {
   document.getElementById("models").hidden = tab !== "models";
   const s = compute();
   if (tab === "overview") drawOverview(s); else drawModels(s);
-  document.getElementById("foot").textContent = P.updated(P.stamp(new Date(ALL.generatedAt)));
+  document.getElementById("foot").textContent = P.updated(P.stamp(viewOf().stamp));
 }
 
-[["styles", "style", v => style = v], ["sources", "source", v => { source = v; load(); try { history.replaceState(null, "", location.pathname); } catch {} }], ["themes", "theme", v => theme = v],
+[["styles", "style", v => style = v], ["devices", "device", v => { device = v; load(); }], ["sources", "source", v => { source = v; load(); try { history.replaceState(null, "", location.pathname); } catch {} }], ["themes", "theme", v => theme = v],
  ["modes", "mode", v => mode = v], ["tabs", "tab", v => tab = v], ["ranges", "range", v => range = v]]
   .forEach(([id, key, set]) => document.getElementById(id).addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
@@ -731,6 +852,10 @@ document.getElementById("appearance").addEventListener("click", () => {
   appearance = order[(order.indexOf(appearance) + 1) % order.length];
   keep("cu.appearance", appearance);
   draw();
+});
+document.getElementById("syncbtn").addEventListener("click", () => {
+  // The card that drew this page saves the choice in the user's Claude account and draws it again.
+  try { parent.postMessage({ cu: "sync", on: !ALL.sync.on }, "*"); } catch {}
 });
 document.getElementById("costbtn").addEventListener("click", () => {
   showCost = !showCost;

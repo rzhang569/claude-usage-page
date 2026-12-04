@@ -316,7 +316,7 @@ class AggregationTests(BuildCase):
         self.assertEqual(json.loads(payload)["user"], getpass.getuser())
         self.assertEqual(set(json.loads(payload)),
                          {"generatedAt", "today", "user", "days", "hours", "models", "totals", "tasks", "codex", "claude", "pricing",
-                          "estimated"})
+                          "estimated", "device", "devices"})
 
     def test_command_line_build_uses_config_override_and_script_relative_output(self):
         result = subprocess.run([sys.executable, str(self.fixture.app / "build.py")],
@@ -1777,3 +1777,55 @@ class CostRegressionTests(BuildCase):
         day = self.codex_day([*self.start("gpt-5.2"), self.record("2026-01-03T01:10:00Z", 100000), write])
         self.assertAlmostEqual(day["c"]["gpt-5.2"], 0.175)
         self.assertEqual((day["u"], day["ct"]), (5, 100005))
+
+
+class DeviceTests(BuildCase):
+    """Device sync: this computer's lasting id, and the other computers the sidebar card saved."""
+
+    OTHER = {"name": "Windows PC", "platform": "win32", "generatedAt": "2026-12-04T13:18:04",
+             "data": {"today": "2026-12-04", "days": {}, "hours": {}, "models": {}, "totals": {}, "tasks": {}}}
+
+    def test_each_computer_gets_one_lasting_id(self):
+        first = self.run_build()["device"]
+        self.assertRegex(first["id"], r"^[0-9a-f]{16}$")
+        self.assertTrue(first["name"])
+        self.assertEqual(first["platform"], sys.platform)
+        self.assertEqual(self.run_build()["device"], first)
+        self.assertEqual(json.loads(Path(self.build.DEVICE).read_text(encoding="utf-8"))["id"], first["id"])
+
+    def test_a_name_set_by_hand_is_kept_and_a_damaged_file_replaced(self):
+        Path(self.build.DEVICE).write_text('{"id": "00000000000000ff", "name": "  Work laptop  "}', encoding="utf-8")
+        self.assertEqual(self.run_build()["device"]["name"], "Work laptop")
+        self.assertEqual(self.run_build()["device"]["id"], "00000000000000ff")
+        Path(self.build.DEVICE).write_text("{not json", encoding="utf-8")
+        fresh = self.run_build()["device"]["id"]
+        self.assertRegex(fresh, r"^[0-9a-f]{16}$")
+        self.assertEqual(self.run_build()["device"]["id"], fresh)
+
+    def test_a_file_copied_from_another_computer_gets_a_new_id(self):
+        key = self.build.machine_key()
+        if not key:
+            self.skipTest("this system doesn't give a machine id")
+        Path(self.build.DEVICE).write_text('{"id": "00000000000000ff", "name": "Old Mac"}', encoding="utf-8")
+        self.assertEqual(self.run_build()["device"]["id"], "00000000000000ff")  # from before: adopted
+        self.assertEqual(json.loads(Path(self.build.DEVICE).read_text(encoding="utf-8"))["machine"], key)
+        Path(self.build.DEVICE).write_text(
+            '{"id": "00000000000000ff", "name": "Old Mac", "machine": "0000000000000000"}', encoding="utf-8")
+        fresh = self.run_build()["device"]
+        self.assertNotEqual(fresh["id"], "00000000000000ff")
+        self.assertNotEqual(fresh["name"], "Old Mac")
+        self.assertEqual(self.run_build()["device"]["id"], fresh["id"])
+
+    def test_other_computers_the_card_saved_reach_the_page(self):
+        own = self.run_build()["device"]["id"]
+        Path(self.build.DEVICES).write_text(json.dumps({"savedAt": "x", "devices": {
+            "0123456789abcdef": self.OTHER,
+            own: self.OTHER,  # this computer itself: never counted twice
+            "not-an-id": self.OTHER,
+            "1111111111111111": {"name": "no data"},
+            "2222222222222222": {**self.OTHER, "data": {**self.OTHER["data"], "days": []}},
+        }}), encoding="utf-8")
+        self.assertEqual(self.run_build()["devices"], {"0123456789abcdef": self.OTHER})
+        for broken in ("{not json", "[]", '{"devices": []}'):
+            Path(self.build.DEVICES).write_text(broken, encoding="utf-8")
+            self.assertEqual(self.run_build()["devices"], {})

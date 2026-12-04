@@ -25,10 +25,15 @@
 // built in here is for an extension from before it did.
 const PAGE = /*__PAGE__*/"";
 const REFRESH = '<meta http-equiv="refresh" content="600">\n';
-const SERVER = "host:Claude_Usage_Page", TOOL = "get_usage";
+const SERVER = "host:Claude_Usage_Page", TOOL = "get_usage", SAVE = "save_devices";
 const REPO = "https://github.com/rzhang569/claude-usage-page";
 const frame = document.getElementById("page"), note = document.getElementById("note");
-let shown = null, stop = null;
+let shown = null, stop = null, current = null, mcpRef = null;
+// Device sync: what the other computers' usage looks like as last read from the user's Claude account,
+// and whether sync is on there. Both stay null until a sync has run (or can't run here).
+let devices = null, syncState = null;
+// What the extension's devices.json holds, as far as the card knows: the snapshot's copy, then each save.
+let saved = {};
 // Bumped whenever the card is taken down for good reason, so an answer still on its way from
 // before can't put data back. Passing trouble and a pending OK leave it.
 let era = 0;
@@ -60,12 +65,204 @@ function show(payload) {
   shown = data.generatedAt;
   const page = typeof payload.page === "string" && payload.page.includes("/*__DATA__*/null")
     ? payload.page.replace(REFRESH, "") : PAGE;  // the card refreshes through the extension, not by reloading
+  current = { page, data };
+  saved = data.devices || {};
+  draw();
+  sync();
+}
+
+function draw() {
+  if (!current || shown === null) return;
+  const data = Object.assign({}, current.data);
+  // Other computers only as read from this account just now: the extension's copy may be another account's.
+  if (data.device) data.devices = devices || {};
+  if (syncState) data.sync = { on: syncState.on };
   // Same escaping as build.py: no "<" at all, so the data can't end or open a script.
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
-  frame.srcdoc = page.replace("/*__DATA__*/null", () => json);
+  frame.srcdoc = current.page.replace("/*__DATA__*/null", () => json);
   frame.hidden = false;
   note.hidden = true;
 }
+
+// ---- Device sync -------------------------------------------------------------------------------
+// Each computer keeps its Claude Code usage in the user's own private part of this artifact's data
+// (data/users/<id>/, which nobody else can read): a "dev-<id>" document, plus one per month of days
+// ("dev-<id>~2026-12"), so a sync rewrites only what changed. The card reads every computer's, draws
+// them, and hands the others to the extension, which saves them for the browser page.
+const DEVICE = /^dev-([0-9a-f]{16})$/, CHUNK = /^dev-([0-9a-f]{16})~(\d{4}-\d{2})$/;
+let storeP = null, syncing = false, again = false;
+
+// Sorted keys, so a document reads the same however the store orders its fields.
+function stable(v) {
+  if (Array.isArray(v)) return "[" + v.map(stable).join(",") + "]";
+  if (v && typeof v === "object") return "{" + Object.keys(v).sort().map(k => JSON.stringify(k) + ":" + stable(v[k])).join(",") + "}";
+  return JSON.stringify(v === undefined ? null : v);
+}
+// A short fingerprint of a month's content, so a reader can tell a month and its summary apart mid-write.
+function hash(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16);
+}
+// The same computers, leaving out when each was last built: a rebuild with nothing new isn't a change.
+const content = all => stable(Object.fromEntries(Object.entries(all || {}).map(([k, v]) => [k, Object.assign({}, v, { generatedAt: null })])));
+function timed(promise, ms = 10000) {
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("timed out")), ms); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+function store() {
+  if (!storeP) storeP = (async () => {
+    const use = name => window.claude && window.claude.use ? window.claude.use(name) : null;
+    const [db, user] = await Promise.all([use("db"), use("user")]);
+    const uid = user ? await user.id() : null;
+    return db && uid ? db.collection("data/users/" + uid) : null;
+  })().catch(() => null);
+  return storeP;
+}
+async function list(col) {
+  const docs = {};
+  for (const d of (await timed(col.get())).docs) docs[d.id] = d.data();
+  return docs;
+}
+const isObj = v => !!v && typeof v === "object" && !Array.isArray(v);
+
+async function upload(col, docs, data) {
+  const me = data.device.id, months = {};
+  for (const part of ["days", "hours", "tasks"]) {
+    for (const [k, v] of Object.entries(data[part] || {})) {
+      const m = k.slice(0, 7);
+      (months[m] || (months[m] = { days: {}, hours: {}, tasks: {} }))[part][k] = v;
+    }
+  }
+  // One write at a time, and only what changed: usually this month and the summary.
+  const marks = {};
+  for (const [m, chunk] of Object.entries(months)) {
+    const id = `dev-${me}~${m}`;
+    chunk.h = marks[m] = hash(stable(chunk));
+    if (stable(chunk) !== stable(docs[id])) await timed(col.doc(id).set(chunk));
+  }
+  for (const id of Object.keys(docs)) {
+    const c = CHUNK.exec(id);
+    if (c && c[1] === me && !months[c[2]]) await timed(col.doc(id).delete());
+  }
+  const meta = { v: 1, name: data.device.name, platform: data.device.platform, generatedAt: data.generatedAt,
+    today: data.today, models: data.models, totals: data.totals, estimated: !!data.estimated,
+    partialBefore: (data.pricing && data.pricing.partialBefore) || null, months: marks };
+  if (stable(meta) !== stable(docs[`dev-${me}`])) await timed(col.doc(`dev-${me}`).set(meta));
+}
+
+// The other computers, put back together. A computer set up again, or replaced by a new one that
+// took its Claude Code history along, gets a new id and leaves an old copy that stops updating. That
+// copy is this computer's past, so once it's days old it's removed rather than counted twice, but only
+// when its history is this computer's own: every finished day the same, and its last day no busier in
+// any hour. Another computer's days never match that closely, so it stays. (A copy with fewer than
+// two finished days isn't judged at all.)
+const STALE = 3 * 86400000;
+const tokens = d => Object.values((d && d.tm) || {}).reduce((a, v) => a + (+v || 0), 0);
+function ours(got, data) {
+  const mine = data.days || {}, keys = Object.keys(got.days).sort(), last = keys[keys.length - 1];
+  if (!data.claude || keys.length < 3) return false;
+  const same = keys.slice(0, -1).every(k => mine[k] && mine[k].m === got.days[k].m && tokens(mine[k]) === tokens(got.days[k]));
+  const theirs = got.hours[last] || [], here = (data.hours || {})[last] || [];
+  return same && !!mine[last] && (mine[last].m || 0) >= (got.days[last].m || 0) &&
+    theirs.every((v, i) => (here[i] || 0) >= (+v || 0));
+}
+async function gather(col, docs, data, known, now) {
+  const device = data.device, out = {};
+  let partial = false;
+  for (const [id, meta] of Object.entries(docs)) {
+    const m = DEVICE.exec(id);
+    if (!m || m[1] === device.id || !isObj(meta) || typeof meta.name !== "string" || !isObj(meta.months)) continue;
+    const got = { today: meta.today, models: meta.models, totals: meta.totals, estimated: !!meta.estimated,
+      partialBefore: meta.partialBefore || null, days: {}, hours: {}, tasks: {} };
+    const parts = Object.entries(meta.months).map(([month, mark]) => [docs[`${id}~${month}`], mark]);
+    if (typeof got.today !== "string" || !isObj(got.models) || !isObj(got.totals) ||
+        !parts.every(([c, mark]) => isObj(c) && c.h === mark)) {
+      // Caught mid-write: keep the copy this card read before, if any; else it waits for the next pass.
+      if (known[m[1]]) out[m[1]] = known[m[1]]; else partial = true;
+      continue;
+    }
+    for (const [c] of parts) for (const k of ["days", "hours", "tasks"]) Object.assign(got[k], isObj(c[k]) ? c[k] : {});
+    if (now - Date.parse(meta.generatedAt) > STALE && ours(got, data)) {
+      await Promise.allSettled(Object.keys(docs).filter(k => k === id || k.startsWith(id + "~")).map(k => timed(col.doc(k).delete())));
+      continue;
+    }
+    out[m[1]] = { name: meta.name.slice(0, 60), platform: String(meta.platform || ""), generatedAt: String(meta.generatedAt || ""), data: got };
+  }
+  return { others: out, partial };
+}
+
+async function syncOnce() {
+  const data = current && current.data;
+  if (!data || !data.device) return;  // a page from before device sync
+  const col = await store();
+  if (!col) return;  // signed out, or a card published without the data capability
+  const docs = await list(col);
+  const on = !(isObj(docs.settings) && docs.settings.sync === false);
+  if (on && data.claude) await upload(col, docs, data);
+  // Off means no copies anywhere: any still there (a computer that was mid-upload, a delete that
+  // failed) go on every pass.
+  // Each delete on its own: one that fails doesn't stop the rest, or the off state below.
+  if (!on) await Promise.allSettled(Object.keys(docs).filter(id => id.startsWith("dev-")).map(id => timed(col.doc(id).delete())));
+  // Only copies read from this account stand in for one caught mid-write: the extension's saved
+  // copy may be another account's.
+  const { others, partial } = on ? await gather(col, docs, data, devices || {}, Date.parse(data.generatedAt)) : { others: {}, partial: false };
+  const changed = stable(others) !== stable(devices || {}) || !syncState || syncState.on !== on;
+  devices = others;
+  syncState = { on };
+  if (changed) draw();
+  // The browser page shows what the extension last saved: keep it in step, one call at a time
+  // (a second call while Claude asks about the first would be cancelled).
+  // A pass that had to leave a computer out for now doesn't cut it from the browser page either.
+  if (mcpRef && !partial && content(others) !== content(saved)) {
+    try {
+      await mcpRef.callTool(SERVER, SAVE, { devices: others });
+      saved = others;
+    } catch { /* the card shows them anyway */ }
+  }
+}
+
+async function sync() {
+  if (syncing) { again = true; return; }
+  syncing = true;
+  try { await syncOnce(); } catch { /* the store didn't answer: the card keeps this computer's usage */ }
+  syncing = false;
+  if (again) { again = false; sync(); }
+}
+
+// The page's sync switch: off removes every computer's copy from the account, on starts again.
+// The switch answers the click at once; the account catches up behind it, and clicks meanwhile wait.
+let switching = false;
+async function setSync(on) {
+  if (switching) return;
+  switching = true;
+  const col = await store();
+  if (!col) { switching = false; return; }
+  const before = { devices, syncState };
+  syncState = { on };
+  if (!on) devices = {};
+  draw();
+  try {
+    await timed(col.doc("settings").set({ sync: on }));
+  } catch {  // nothing changed: show it as it was
+    ({ devices, syncState } = before);
+    draw();
+    switching = false;
+    return;
+  }
+  try {
+    // Separate documents, so all at once; any a failure leaves go on the next pass.
+    if (!on) await Promise.all(Object.keys(await list(col)).filter(id => id.startsWith("dev-")).map(id => timed(col.doc(id).delete())));
+  } catch { /* the next sync pass removes what's left */ }
+  switching = false;
+  sync();
+}
+
+window.addEventListener("message", e => {
+  if (e.source !== frame.contentWindow || !isObj(e.data) || e.data.cu !== "sync") return;
+  setSync(!!e.data.on);
+});
 
 // Denials take the data down (see watchTool in the mcp contract); passing trouble keeps it.
 function failed(error, mcp) {
@@ -78,10 +275,10 @@ function failed(error, mcp) {
   } else if (code === "needs_reauth") {
     say("Claude needs you to sign in again. Reload this card afterwards.", { label: "Reload", run: () => location.reload() });
   } else if (code === "server_not_connected" || code === "server_not_found" || code === "selection_required") {
-    // Pins follow the account to every computer; the usage doesn't.
-    say("This card shows the usage of the computer it's open on, so it needs the Claude Usage Page extension " +
-        "installed and turned on here (Settings → Extensions). Your pins follow you to every computer, but each " +
-        "one shows only its own usage, once the page and the extension are installed on it.");
+    // Pins follow the account to every computer; the usage is read on each one.
+    say("This card reads the usage of the computer it's open on, so it needs the Claude Usage Page extension " +
+        "installed and turned on here (Settings → Extensions). Your pins follow you to every computer, but the " +
+        "card opens only where the page and the extension are installed.");
   } else if (code === "approval_required" || code === "consent_required") {
     say("Claude needs your OK before this card reads your usage.", {
       label: "Allow and load",
@@ -109,6 +306,7 @@ function failed(error, mcp) {
 
 (async () => {
   const mcp = window.claude && window.claude.use ? await window.claude.use("mcp") : null;
+  mcpRef = mcp;
   if (!mcp) {
     frame.hidden = true;
     note.innerHTML = "";

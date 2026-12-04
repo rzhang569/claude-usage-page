@@ -35,7 +35,7 @@ Only the new part of each transcript is read, so long sessions stay fast.
 
 ## Where the numbers come from
 
-The page reads everything locally and sends nothing anywhere. (The optional sidebar card's extension hands the same data to whatever calls it; see [Sidebar card](#sidebar-card-optional-claude-desktop-app).)
+The page reads everything locally and sends nothing anywhere. (The optional sidebar card's extension hands the same data to whatever calls it, and the card shares your Claude Code usage between your computers through your Claude account unless you turn that off; see [Sidebar card](#sidebar-card-optional-claude-desktop-app).)
 
 ### Claude Code
 
@@ -119,7 +119,7 @@ The installer also adds `$my-usage` to Codex, which replies with a link that ope
 
 The same card can live in the Claude desktop app's sidebar, so it's one click away without a browser tab. It needs the page installed as above. Two parts:
 
-- **An extension** (`claude-usage-page.mcpb`), a tiny local server with one read-only tool. It hands the card the `data.json` the page's build writes next to `index.html`, and the `template.html` installed with the page, after asking the page server to rebuild if the data is over a minute old. It reads nothing else, writes nothing, and connects only to `127.0.0.1`. Whatever calls the tool gets the whole snapshot (your computer's user name, activity, models, tokens and estimated costs): the card, or Claude, if you let it use the tool in a conversation.
+- **An extension** (`claude-usage-page.mcpb`), a tiny local server with two tools. `get_usage` (read-only) hands the card the `data.json` the page's build writes next to `index.html`, and the `template.html` installed with the page, after asking the page server to rebuild if the data is over a minute old. Whatever calls it gets the whole snapshot (your computer's user name, activity, models, tokens and estimated costs): the card, or Claude, if you let it use the tool in a conversation. `save_devices` writes your other computers' usage, as the card synced it, to `devices.json` in the same folder, so the browser page shows them too. The extension reads and writes nothing else and connects only to `127.0.0.1`.
 - **The card** (`sidebar.html`), published as a private artifact and pinned. It draws the installed `template.html` with that data, so it looks and behaves like the browser page, follows it when you update the page, and refreshes every 10 minutes while open.
 
 To set it up:
@@ -137,14 +137,25 @@ To set it up:
 3. In the Claude app's Code tab, ask Claude to publish `dist/sidebar.html` unchanged as an artifact with these capabilities, and to pin it:
 
    ```json
-   {"mcp": {"servers": [{"server": "host:Claude_Usage_Page", "tools": ["get_usage"]}]}}
+   {"mcp": {"servers": [{"server": "host:Claude_Usage_Page", "tools": ["get_usage", "save_devices"]}]}, "db": {}, "user": {}}
    ```
 
-4. Open the card from the sidebar. The first time, allow it to use the extension.
+4. Open the card from the sidebar. The first time, allow it to use the extension. When it first saves your other computers' usage, Claude asks once more; tick **Don't ask again** to keep it from asking every time.
 
-To update: install the page again as above, and the card follows it. The extension itself changes rarely; when `sidebar/manifest.json` shows a higher version than the one installed, rebuild with `sidebar/make.py`, open the new `claude-usage-page.mcpb` as in step 2 and click **Update**. (The app offers Update only for a higher version; with the same version it offers only Uninstall.) A card published before version 0.2.0 of the extension carries its own copy of the page: publish `dist/sidebar.html` to the same artifact once more, and it follows the page from then on.
+To update: install the page again as above, and the card follows it. The extension itself changes rarely; when `sidebar/manifest.json` shows a higher version than the one installed, rebuild with `sidebar/make.py`, open the new `claude-usage-page.mcpb` as in step 2 and click **Update**. (The app offers Update only for a higher version; with the same version it offers only Uninstall.) A card published before version 0.2.0 of the extension carries its own copy of the page: publish `dist/sidebar.html` to the same artifact once more, and it follows the page from then on. A card published before 0.3.0 shows only the computer it's open on: publish `dist/sidebar.html` to the same artifact with the capabilities above to add device sync.
 
-The card only works inside the Claude desktop app with the extension turned on; anywhere else it says so and points to the browser page. Pins follow your Claude account, so the card also appears on your other computers, but the usage doesn't: each computer shows only its own, and only once the page and the extension are installed there. Until then the card says what's missing. Going back to a release from before the card leaves its data behind, so the card asks for the current version instead of showing numbers that no longer change. To remove it, unpin and delete the artifact, and remove the extension in the app's settings.
+The card only works inside the Claude desktop app with the extension turned on; anywhere else it says so and points to the browser page. Pins follow your Claude account, so the card also appears on your other computers: install the page and the extension there, but don't publish another card. If the pin doesn't show up in that computer's sidebar yet, open the card's link inside the Claude app. Until the page and the extension are installed, the card says what's missing. Going back to a release from before the card leaves its data behind, so the card asks for the current version instead of showing numbers that no longer change. To remove it, unpin and delete the artifact, and remove the extension in the app's settings.
+
+### Several computers
+
+With the card on more than one computer, each one adds its Claude Code usage to your Claude account, and every card shows all of them: a switch picks **All computers**, **This computer** or one of the others, in both views. Totals add up, a day used on two computers counts once, and the longest task is the longest on any of them. Codex stays per computer, since its own usage page already covers your account.
+
+- **What's shared:** per day, the counts the page draws (messages, sessions, tokens and estimated cost per model, activity per hour, the longest task), plus the computer's name and system. Not your computer's user name, never a conversation.
+- **Where:** in your own private part of the card's data in your Claude account. Nobody you share the card with can read it.
+- **When:** whenever a card opens or refreshes on a computer, it saves that computer's usage and reads the others'. A computer you haven't opened the card on lately shows its usage as of then; the footer says when.
+- **The browser page** shows the other computers too, as this computer's card last saved them (to `devices.json`, through the extension).
+- **The name** is the computer's network name; change `name` in `device.json` next to the page to rename it. A computer set up again, or a new computer that took the old one's Claude Code history along, gets a new id. The old copy is removed once it has gone three days without updating, but only if its history is exactly the new computer's own, so it isn't counted twice. A `device.json` copied to a new computer with the home folder is noticed, and the new computer gets its own id.
+- **To stop:** click **⇄ Sync on** in the card. That removes every computer's copy from your account and empties `devices.json`; click again to start over.
 
 ## Tests
 

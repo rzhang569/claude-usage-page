@@ -2,14 +2,16 @@
 /*
  * Claude Usage Page - sidebar extension for Claude Desktop.
  *
- * A tiny local MCP server with one read-only tool, get_usage. It hands the
+ * A tiny local MCP server with two tools. get_usage (read-only) hands the
  * sidebar artifact the data.json that the page's own build writes next to
  * index.html (~/.claude-usage-page). Before reading, it asks the page server
  * on 127.0.0.1 to rebuild if its last build is over a minute old, the same
- * thing reloading the browser page does. It reads only that folder's
- * data.json and port file, writes nothing, and connects only to that local
- * server. Whoever calls the tool gets the whole snapshot: if Claude calls it
- * in a conversation, it goes to Claude like any tool result.
+ * thing reloading the browser page does. save_devices writes the usage of your
+ * other computers, which the card syncs through your Claude account, to
+ * devices.json in that folder, so the browser page shows them too; it writes
+ * nothing else. The server connects only to that local page server. Whoever
+ * calls get_usage gets the whole snapshot: if Claude calls it in a
+ * conversation, it goes to Claude like any tool result.
  *
  * No dependencies; runs on the Node.js that ships with Claude Desktop.
  * Speaks MCP over stdio (newline-delimited JSON-RPC 2.0).
@@ -23,8 +25,12 @@ const os = require("os");
 const path = require("path");
 
 const NAME = "claude-usage-page";
-const VERSION = "0.2.1";  // the same as manifest.json
+const VERSION = "0.3.0";  // the same as manifest.json
 const TOOL = "get_usage";
+const SAVE = "save_devices";
+const DEVICE_ID = /^[0-9a-f]{16}$/;
+const MAX_DEVICES = 32;
+const MAX_BYTES = 8 * 1024 * 1024;
 
 function home() {
   return process.env.CLAUDE_USAGE_PAGE_DIR || path.join(os.homedir(), ".claude-usage-page");
@@ -101,6 +107,62 @@ const TOOL_INFO = {
   annotations: { readOnlyHint: true, openWorldHint: false },
 };
 
+const SAVE_INFO = {
+  name: SAVE,
+  title: "Save your other computers' usage",
+  description: "Saves the usage of the user's other computers, as the Claude Usage Page sidebar card synced it, to " +
+    "devices.json next to this computer's usage page, so the browser page can show them too. Replaces that file; " +
+    "writes nothing else.",
+  inputSchema: {
+    type: "object",
+    properties: { devices: { type: "object", description: "Device id to {name, platform, generatedAt, data}." } },
+    required: ["devices"],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+};
+
+// The same shape build.py accepts from devices.json: what the page reads, nothing else.
+function validDevice(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry) || typeof entry.name !== "string") return false;
+  const data = entry.data;
+  if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.today !== "string") return false;
+  return ["days", "hours", "models", "totals", "tasks"].every((k) => data[k] && typeof data[k] === "object" && !Array.isArray(data[k]));
+}
+
+function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+async function saveDevices(args) {
+  const devices = args && args.devices;
+  if (!devices || typeof devices !== "object" || Array.isArray(devices)) throw new Error("devices must be an object.");
+  const ids = Object.keys(devices);
+  if (ids.length > MAX_DEVICES) throw new Error(`At most ${MAX_DEVICES} devices.`);
+  for (const id of ids) {
+    if (!DEVICE_ID.test(id) || !validDevice(devices[id])) throw new Error(`Device ${JSON.stringify(id.slice(0, 40))} isn't in the expected shape.`);
+  }
+  const text = JSON.stringify({ savedAt: new Date().toISOString(), devices });
+  if (Buffer.byteLength(text) > MAX_BYTES) throw new Error("Too much data to save.");
+  if (!fs.existsSync(home())) throw new Error("Claude Usage Page isn't installed on this computer.");
+  const file = path.join(home(), "devices.json");
+  const tmp = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;  // two saves at once each get their own
+  fs.writeFileSync(tmp, text, "utf8");
+  try {
+    // On Windows the target can't be replaced while the page's build has it open; retry briefly.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fs.renameSync(tmp, file);
+        break;
+      } catch (error) {
+        if (attempt >= 19 || !["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
+        await sleep(100);
+      }
+    }
+  } finally {
+    if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+  }
+  return { saved: ids.length };
+}
+
 class RpcError extends Error {
   constructor(code, message) {
     super(message);
@@ -120,8 +182,15 @@ async function handle(request) {
     case "ping":
       return {};
     case "tools/list":
-      return { tools: [TOOL_INFO] };
+      return { tools: [TOOL_INFO, SAVE_INFO] };
     case "tools/call": {
+      if (params.name === SAVE) {
+        try {
+          return { content: [{ type: "text", text: JSON.stringify(await saveDevices(params.arguments)) }] };
+        } catch (error) {
+          return { content: [{ type: "text", text: error.message }], isError: true };
+        }
+      }
       if (params.name !== TOOL) throw new RpcError(-32602, `Unknown tool: ${params.name}`);
       try {
         // One copy, as JSON text: the card reads it back as the call's payload, and it keeps a

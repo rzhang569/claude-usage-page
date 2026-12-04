@@ -2,10 +2,10 @@
   "manifest_version": "0.3",
   "name": "claude-usage-page",
   "display_name": "Claude Usage Page",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "icon": "icon.png",
   "description": "Feeds the Claude Usage Page sidebar card with the usage data its local build already made.",
-  "long_description": "A tiny local server for the Claude Usage Page sidebar artifact. It reads ~/.claude-usage-page/data.json, which Claude Usage Page builds from your local Claude Code and Codex history, and the page template installed beside it, and hands both to the card when you open it in Claude Desktop. Before reading, it asks the page server on 127.0.0.1 to rebuild if the data is over a minute old. It reads nothing else and writes nothing. The data (your computer's user name, daily and hourly activity, models, tokens and estimated costs) goes to whatever calls its tool: the card, or Claude if you let it use the tool in a conversation. Needs Claude Usage Page installed (install.sh or install.ps1).",
+  "long_description": "A tiny local server for the Claude Usage Page sidebar artifact. It reads ~/.claude-usage-page/data.json, which Claude Usage Page builds from your local Claude Code and Codex history, and the page template installed beside it, and hands both to the card when you open it in Claude Desktop. Before reading, it asks the page server on 127.0.0.1 to rebuild if the data is over a minute old. It reads nothing else. Its second tool saves the usage of your other computers, which the card syncs through your Claude account, to devices.json in the same folder so the browser page can show them; it writes nothing else. The data (your computer's user name, daily and hourly activity, models, tokens and estimated costs) goes to whatever calls get_usage: the card, or Claude if you let it use the tool in a conversation. Needs Claude Usage Page installed (install.sh or install.ps1).",
   "author": {
     "name": "rzhang569",
     "url": "https://github.com/rzhang569"
@@ -29,6 +29,10 @@
     {
       "name": "get_usage",
       "description": "The usage data Claude Usage Page built on this computer (user name, activity, models, tokens, estimated costs), for its sidebar card. Read-only."
+    },
+    {
+      "name": "save_devices",
+      "description": "Saves the usage of your other computers, as the sidebar card synced it, to devices.json next to this computer's usage page. Writes nothing else."
     }
   ],
   "compatibility": {

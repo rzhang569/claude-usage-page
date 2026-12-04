@@ -20,6 +20,12 @@ HARNESS = ROOT / "tests" / "sidebar_harness.js"
 NODE = shutil.which("node")
 
 
+OTHER = {"name": "Windows PC", "platform": "win32", "generatedAt": "2026-12-04T13:18:04",
+         "data": {"today": "2026-12-04", "days": {"2026-12-04": {"m": 3, "tm": {"claude-opus-5-5": 10}, "sc": 1}},
+                  "hours": {}, "models": {"claude-opus-5-5": [1, 2, 3, 4]}, "totals": {"sessions": 1, "messages": 3},
+                  "tasks": {}, "estimated": False, "partialBefore": None}}
+
+
 def built():
     temp = tempfile.TemporaryDirectory()
     subprocess.run([sys.executable, str(ROOT / "sidebar" / "make.py"), temp.name], check=True,
@@ -67,7 +73,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(icon[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(int.from_bytes(icon[16:20], "big"), 512)  # width, from the PNG header
         self.assertEqual(manifest["server"]["entry_point"], "server/index.js")
-        self.assertEqual([t["name"] for t in manifest["tools"]], ["get_usage"])
+        self.assertEqual([t["name"] for t in manifest["tools"]], ["get_usage", "save_devices"])
         # The card addresses the extension as host:<display name with spaces as underscores>.
         loader = (ROOT / "sidebar" / "loader.html").read_text(encoding="utf-8")
         self.assertIn(f'"host:{manifest["display_name"].replace(" ", "_")}"', loader)
@@ -117,13 +123,49 @@ class ExtensionTests(unittest.TestCase):
         self.assertNotIn("structuredContent", result)
         return json.loads(result["content"][0]["text"])
 
-    def test_lists_one_read_only_tool(self):
+    def test_lists_a_read_only_tool_and_the_one_that_saves(self):
         replies = self.talk({"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
                             {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list"})
         self.assertEqual(replies[1]["result"]["serverInfo"]["name"], "claude-usage-page")
         tools = replies[2]["result"]["tools"]
-        self.assertEqual([t["name"] for t in tools], ["get_usage"])
+        self.assertEqual([t["name"] for t in tools], ["get_usage", "save_devices"])
         self.assertEqual(tools[0]["annotations"], {"readOnlyHint": True, "openWorldHint": False})
+        # Saving changes a file, so Claude asks before the card's first save (the user can say "don't ask again").
+        self.assertFalse(tools[1]["annotations"]["readOnlyHint"])
+        self.assertFalse(tools[1]["annotations"]["destructiveHint"])
+
+    def save(self, devices):
+        reply = self.talk({"id": 1, "method": "tools/call", "params": {"name": "save_devices", "arguments": {"devices": devices}}})
+        return reply[1]["result"]
+
+    def test_saves_the_other_computers_for_the_browser_page(self):
+        result = self.save({"0123456789abcdef": OTHER})
+        self.assertNotIn("isError", result)
+        self.assertEqual(json.loads(result["content"][0]["text"]), {"saved": 1})
+        saved = json.loads((self.home / "devices.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["devices"], {"0123456789abcdef": OTHER})
+        self.assertEqual([p.name for p in self.home.iterdir() if p.suffix == ".tmp"], [])
+        self.save({})  # sync turned off: nothing left
+        self.assertEqual(json.loads((self.home / "devices.json").read_text(encoding="utf-8"))["devices"], {})
+
+    def test_saves_only_device_usage_in_the_expected_shape(self):
+        bad = {
+            "not an id": {"0123": OTHER},
+            "no data": {"0123456789abcdef": {"name": "Mac"}},
+            "a list": {"0123456789abcdef": {"name": "Mac", "data": {**OTHER["data"], "days": []}}},
+            "too many": {f"{i:016x}": OTHER for i in range(33)},
+        }
+        for why, devices in bad.items():
+            result = self.save(devices)
+            self.assertTrue(result.get("isError"), why)
+        result = self.talk({"id": 1, "method": "tools/call", "params": {"name": "save_devices", "arguments": {}}})[1]["result"]
+        self.assertTrue(result["isError"])
+        self.assertFalse((self.home / "devices.json").exists())
+
+    def test_saves_nothing_where_the_page_isnt_installed(self):
+        shutil.rmtree(self.home)
+        self.assertTrue(self.save({})["isError"])
+        self.assertFalse(self.home.exists())
 
     def test_hands_over_data_json_whole_even_past_the_pipe_buffer(self):
         data = {"generatedAt": "2026-11-20T12:00:00", "days": {f"d{i}": {"m": i, "pad": "x" * 200} for i in range(600)}}
@@ -191,8 +233,8 @@ class LoaderTests(unittest.TestCase):
         with built() as out:
             cls.card = (Path(out) / "sidebar.html").read_text(encoding="utf-8")
 
-    def show(self, mcp):
-        run = subprocess.run([NODE, str(HARNESS)], input=json.dumps({"html": self.card, "mcp": mcp}),
+    def show(self, mcp, store=None):
+        run = subprocess.run([NODE, str(HARNESS)], input=json.dumps({"html": self.card, "mcp": mcp, "store": store}),
                              capture_output=True, text=True, timeout=30, encoding="utf-8")
         self.assertEqual(run.returncode, 0, run.stderr)
         return json.loads(run.stdout)
@@ -233,7 +275,7 @@ class LoaderTests(unittest.TestCase):
             self.assertTrue(shown["page"]["hidden"], code)
             self.assertIn(words, shown["note"]["text"], code)
         other = self.show({"events": [{"error": {"code": "server_not_connected"}}]})["note"]["text"]
-        self.assertIn("each one shows only its own usage", other)  # pins sync, data doesn't
+        self.assertIn("card opens only where the page and the extension are installed", other)  # pins sync, the extension doesn't
         data = {"data": {"generatedAt": "a", "days": {}}}
         allowed = self.show({"events": [{"error": {"code": "approval_required"}}, {"click": "Allow and load"}, {"answer": data}]})
         self.assertFalse(allowed["page"]["hidden"])
@@ -273,3 +315,208 @@ class LoaderTests(unittest.TestCase):
         self.assertIn("pinned artifact in the Claude desktop app", shown["note"]["text"])
         self.assertTrue(shown["page"]["hidden"])
         self.assertEqual(shown["watches"], [])
+
+
+ME, WIN, OLD = "aaaaaaaaaaaaaaaa", "0123456789abcdef", "bbbbbbbbbbbbbbbb"
+
+
+def local(**changes):
+    """This computer's data.json as a build with device sync writes it."""
+    return {"generatedAt": "2026-12-04T12:00:00", "today": "2026-12-04", "claude": True,
+            "device": {"id": ME, "name": "Mac", "platform": "darwin"}, "devices": {},
+            "days": {"2026-11-30": {"m": 1, "tm": {"claude-opus-5-5": 5}, "sc": 1},
+                     "2026-12-04": {"m": 2, "tm": {"claude-opus-5-5": 7}, "sc": 1}},
+            "hours": {"2026-12-04": [1] * 24}, "models": {"claude-opus-5-5": [1, 1, 1, 9]},
+            "totals": {"sessions": 2, "messages": 3}, "tasks": {"2026-11-30": 60}, "estimated": False,
+            "pricing": {"partialBefore": "2026-10-23"}, **changes}
+
+
+def stable(v):
+    """The card's stable(): JSON with sorted keys."""
+    if isinstance(v, list):
+        return "[" + ",".join(stable(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ",".join(json.dumps(k) + ":" + stable(v[k]) for k in sorted(v)) + "}"
+    return json.dumps(v)
+
+
+def mark(chunk):
+    """The card's hash() of a month: 32-bit FNV-1a over the text."""
+    h = 0x811c9dc5
+    for c in stable(chunk).encode("utf-16-le").decode("utf-16-le"):
+        h = ((h ^ ord(c)) * 0x01000193) & 0xffffffff
+    return format(h, "x")
+
+
+def stored(device_id, entry):
+    """A computer's usage as the card keeps it in the user's data: a summary plus a document per month."""
+    data = entry["data"]
+    months = {}
+    for part in ("days", "hours", "tasks"):
+        for k, v in data[part].items():
+            months.setdefault(k[:7], {"days": {}, "hours": {}, "tasks": {}})[part][k] = v
+    for c in months.values():
+        c["h"] = mark(c)
+    docs = {f"dev-{device_id}~{m}": c for m, c in months.items()}
+    docs[f"dev-{device_id}"] = {"v": 1, "name": entry["name"], "platform": entry["platform"],
+                                "generatedAt": entry["generatedAt"], "today": data["today"], "models": data["models"],
+                                "totals": data["totals"], "estimated": data["estimated"],
+                                "partialBefore": data["partialBefore"], "months": {m: c["h"] for m, c in months.items()}}
+    return docs
+
+
+@unittest.skipUnless(NODE, "needs Node to run the card's script")
+class SyncTests(unittest.TestCase):
+    setUpClass = LoaderTests.__dict__["setUpClass"]
+    show = LoaderTests.show
+
+    def drawn(self, shown):
+        return json.loads(re.search(r"const ALL = (\{.*?\});\n", shown["page"]["srcdoc"], re.S).group(1))
+
+    def test_shares_this_computer_by_month_and_draws_the_others(self):
+        shown = self.show({"events": [{"data": {"data": local()}}]}, {"uid": "u1", "docs": stored(WIN, OTHER)})
+        docs = shown["store"]["docs"]
+        self.assertEqual(sorted(k for k in docs if k.startswith(f"dev-{ME}")),
+                         [f"dev-{ME}", f"dev-{ME}~2026-11", f"dev-{ME}~2026-12"])
+        december = {"days": {"2026-12-04": local()["days"]["2026-12-04"]}, "hours": local()["hours"], "tasks": {}}
+        self.assertEqual(docs[f"dev-{ME}~2026-12"], {**december, "h": mark(december)})
+        self.assertEqual(docs[f"dev-{ME}"]["months"], {"2026-11": docs[f"dev-{ME}~2026-11"]["h"], "2026-12": mark(december)})
+        self.assertEqual(docs[f"dev-{ME}"]["partialBefore"], "2026-10-23")
+        self.assertNotIn("user", json.dumps(docs[f"dev-{ME}"]))  # no computer user name leaves
+        page = self.drawn(shown)
+        self.assertEqual(page["devices"], {WIN: OTHER})
+        self.assertEqual(page["sync"], {"on": True})
+        self.assertEqual(shown["page"]["loads"], 2)  # this computer at once, then with the others
+        self.assertEqual(json.loads(re.search(r"const ALL = (\{.*?\});\n", shown["first"], re.S).group(1))["devices"], {})
+        # The browser page gets them too, through the extension's one saving tool.
+        self.assertEqual(shown["called"], [{"server": "host:Claude_Usage_Page", "tool": "save_devices",
+                                            "args": {"devices": {WIN: OTHER}}}])
+
+    def test_a_later_sync_rewrites_only_what_changed(self):
+        mine = stored(ME, {"name": "Mac", "platform": "darwin", "generatedAt": "2026-12-04T11:00:00",
+                           "data": {**local(), "partialBefore": "2026-10-23"}})
+        mine[f"dev-{ME}~2026-12"]["days"]["2026-12-04"] = {"m": 1, "tm": {"claude-opus-5-5": 3}, "sc": 1}  # older
+        shown = self.show({"events": [{"data": {"data": local(devices={WIN: OTHER})}}]},
+                          {"uid": "u1", "docs": {**mine, **stored(WIN, OTHER)}})
+        self.assertEqual(shown["store"]["writes"], [["set", f"dev-{ME}~2026-12"], ["set", f"dev-{ME}"]])
+        self.assertEqual(shown["called"], [])  # the browser page already has the same others
+        self.assertEqual(shown["page"]["loads"], 2)  # once more only to show the sync switch
+        later = self.show({"events": [{"data": {"data": local(devices={WIN: OTHER})}},
+                                      {"data": {"data": local(devices={WIN: OTHER}, generatedAt="2026-12-04T12:10:00")}}]},
+                          {"uid": "u1", "docs": {**mine, **stored(WIN, OTHER)}})
+        self.assertEqual(later["page"]["loads"], 3)  # the newer snapshot, and no extra draw for an unchanged sync
+
+    def test_a_computer_set_up_again_replaces_its_old_copy(self):
+        here = local(days={**local()["days"], "2026-12-01": {"m": 4, "tm": {"claude-opus-5-5": 9}, "sc": 1}})
+        # This computer's own history as it stood on 12/1: the same finished days, a quieter last day.
+        past = {"2026-11-30": here["days"]["2026-11-30"], "2026-12-01": here["days"]["2026-12-01"],
+                "2026-12-04": {"m": 1, "tm": {"claude-opus-5-5": 2}, "sc": 1}}
+        again = {**OTHER, "name": "Another name", "platform": "darwin", "generatedAt": "2026-12-01T09:00:00",
+                 "data": {**OTHER["data"], "days": past, "hours": {"2026-12-04": [1] * 24}}}
+        shown = self.show({"events": [{"data": {"data": here}}]},
+                          {"uid": "u1", "docs": {**stored(OLD, again), **stored(WIN, OTHER)}})
+        self.assertFalse([k for k in shown["store"]["docs"] if k.startswith(f"dev-{OLD}")])
+        self.assertEqual(list(self.drawn(shown)["devices"]), [WIN])
+        # The same dates, but one finished day with other tokens: another computer, kept.
+        other = {**again, "data": {**again["data"], "days": {**past, "2026-11-30": {"m": 1, "tm": {"claude-opus-5-5": 6}, "sc": 1}}}}
+        shown = self.show({"events": [{"data": {"data": here}}]}, {"uid": "u1", "docs": stored(OLD, other)})
+        self.assertEqual(list(self.drawn(shown)["devices"]), [OLD])
+        # Busier than this computer in one hour of its last day: kept too.
+        busy = {**again, "data": {**again["data"], "hours": {"2026-12-04": [0] * 23 + [5]}}}
+        shown = self.show({"events": [{"data": {"data": here}}]}, {"uid": "u1", "docs": stored(OLD, busy)})
+        self.assertEqual(list(self.drawn(shown)["devices"]), [OLD])
+
+    def test_two_live_computers_with_one_name_both_stay(self):
+        twin = {**OTHER, "name": "Mac", "platform": "darwin", "generatedAt": "2026-12-03T09:00:00"}
+        shown = self.show({"events": [{"data": {"data": local()}}]}, {"uid": "u1", "docs": stored(OLD, twin)})
+        self.assertIn(f"dev-{OLD}", shown["store"]["docs"])
+        self.assertEqual(list(self.drawn(shown)["devices"]), [OLD])
+        # Days old, but with days this computer never had: another computer, kept.
+        away = {**twin, "generatedAt": "2026-11-20T09:00:00"}
+        shown = self.show({"events": [{"data": {"data": local()}}]}, {"uid": "u1", "docs": stored(OLD, away)})
+        self.assertIn(f"dev-{OLD}", shown["store"]["docs"])
+        self.assertEqual(list(self.drawn(shown)["devices"]), [OLD])
+
+    def test_a_computer_caught_mid_write_waits_for_the_next_sync(self):
+        half = stored(WIN, OTHER)
+        del half[f"dev-{WIN}~2026-12"]
+        shown = self.show({"events": [{"data": {"data": local()}}]}, {"uid": "u1", "docs": half})
+        self.assertEqual(self.drawn(shown)["devices"], {})
+        self.assertIn(f"dev-{WIN}", shown["store"]["docs"])  # left alone, not removed
+        # A month already rewritten while the summary is still the old one.
+        newer = stored(WIN, OTHER)
+        newer[f"dev-{WIN}~2026-12"] = {**newer[f"dev-{WIN}~2026-12"], "days": {"2026-12-04": {"m": 9, "tm": {}, "sc": 2}}}
+        newer[f"dev-{WIN}~2026-12"]["h"] = mark({k: v for k, v in newer[f"dev-{WIN}~2026-12"].items() if k != "h"})
+        shown = self.show({"events": [{"data": {"data": local(devices={WIN: OTHER})}}]}, {"uid": "u1", "docs": newer})
+        self.assertEqual(self.drawn(shown)["devices"], {})  # the extension's copy may be another account's
+        self.assertEqual(shown["called"], [])  # but the browser page's copy isn't cut short
+        # The copy this card read from the account a moment ago stands in until the write finishes.
+        later = self.show({"events": [{"data": {"data": local()}}, {"answer": {"saved": 1}}, {"docs": newer},
+                                      {"data": {"data": local(generatedAt="2026-12-04T12:10:00")}}]},
+                          {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual(self.drawn(later)["devices"], {WIN: OTHER})
+
+    def test_a_rebuild_with_nothing_new_isnt_saved_again(self):
+        rebuilt = {**OTHER, "generatedAt": "2026-12-04T14:00:00"}
+        shown = self.show({"events": [{"data": {"data": local(devices={WIN: OTHER})}}]},
+                          {"uid": "u1", "docs": stored(WIN, rebuilt)})
+        self.assertEqual(self.drawn(shown)["devices"], {WIN: rebuilt})
+        self.assertEqual(shown["called"], [])  # no question from Claude for the same numbers
+
+    def test_with_sync_off_nothing_is_shared_and_the_saved_copy_is_cleared(self):
+        shown = self.show({"events": [{"data": {"data": local(devices={WIN: OTHER})}}]},
+                          {"uid": "u1", "docs": {"settings": {"sync": False}, **stored(WIN, OTHER)}})
+        # A copy left behind (a computer mid-upload when sync went off, a delete that failed) goes now.
+        self.assertEqual(sorted(shown["store"]["writes"]), [["delete", f"dev-{WIN}"], ["delete", f"dev-{WIN}~2026-12"]])
+        self.assertEqual(shown["store"]["docs"], {"settings": {"sync": False}})
+        page = self.drawn(shown)
+        self.assertEqual((page["devices"], page["sync"]), ({}, {"on": False}))
+        self.assertEqual([c["args"] for c in shown["called"]], [{"devices": {}}])
+
+    def test_a_refused_delete_doesnt_stop_sync_off(self):
+        shown = self.show({"events": [{"data": {"data": local(devices={WIN: OTHER})}}]},
+                          {"uid": "u1", "docs": {"settings": {"sync": False}, **stored(WIN, OTHER)},
+                           "failDelete": [f"dev-{WIN}"]})
+        self.assertEqual(shown["store"]["writes"], [["delete", f"dev-{WIN}~2026-12"]])
+        page = self.drawn(shown)
+        self.assertEqual((page["devices"], page["sync"]), ({}, {"on": False}))
+        self.assertEqual([c["args"] for c in shown["called"]], [{"devices": {}}])
+
+    def test_turning_sync_off_removes_every_computers_copy(self):
+        events = [{"data": {"data": local()}}, {"answer": {"saved": 1}}, {"message": {"cu": "sync", "on": False}}]
+        shown = self.show({"events": events}, {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual(shown["store"]["docs"], {"settings": {"sync": False}})
+        page = self.drawn(shown)
+        self.assertEqual((page["devices"], page["sync"]), ({}, {"on": False}))
+        self.assertEqual(shown["called"][-1]["args"], {"devices": {}})
+        back = self.show({"events": events + [{"answer": {"saved": 0}}, {"message": {"cu": "sync", "on": True}}]},
+                         {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual(back["store"]["docs"]["settings"], {"sync": True})
+        self.assertIn(f"dev-{ME}", back["store"]["docs"])
+        self.assertEqual(self.drawn(back)["sync"], {"on": True})
+
+    def test_clicks_while_the_switch_is_still_saving_wait(self):
+        events = [{"data": {"data": local()}}, {"answer": {"saved": 1}}, {"message": {"cu": "sync", "on": False}, "repeat": 3}]
+        shown = self.show({"events": events}, {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual([w for w in shown["store"]["writes"] if w[1] == "settings"], [["set", "settings"]])
+        self.assertEqual(shown["store"]["docs"], {"settings": {"sync": False}})
+        self.assertEqual(self.drawn(shown)["sync"], {"on": False})
+
+    def test_only_the_drawn_page_can_turn_sync_off(self):
+        events = [{"data": {"data": local()}}, {"message": {"cu": "sync", "on": False}, "from": "elsewhere"}]
+        shown = self.show({"events": events}, {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertNotIn("settings", shown["store"]["docs"])
+        self.assertEqual(self.drawn(shown)["sync"], {"on": True})
+
+    def test_without_the_data_capability_the_card_shows_this_computer(self):
+        shown = self.show({"events": [{"data": {"data": local(devices={WIN: OTHER})}}]})
+        page = self.drawn(shown)
+        self.assertEqual(page["devices"], {})  # the extension's copy may be another Claude account's
+        self.assertNotIn("sync", page)
+        self.assertEqual(shown["called"], [])
+
+    def test_a_page_from_before_device_sync_shares_nothing(self):
+        old = {k: v for k, v in local().items() if k not in ("device", "devices")}
+        shown = self.show({"events": [{"data": {"data": old}}]}, {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual(shown["store"]["writes"], [])
+        self.assertEqual(shown["called"], [])
