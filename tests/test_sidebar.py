@@ -385,7 +385,6 @@ class SyncTests(unittest.TestCase):
         self.assertNotIn("user", json.dumps(docs[f"dev-{ME}"]))  # no computer user name leaves
         page = self.drawn(shown)
         self.assertEqual(page["devices"], {WIN: OTHER})
-        self.assertEqual(page["sync"], {"on": True})
         self.assertEqual(shown["page"]["loads"], 2)  # this computer at once, then with the others
         self.assertEqual(json.loads(re.search(r"const ALL = (\{.*?\});\n", shown["first"], re.S).group(1))["devices"], {})
         # The browser page gets them too, through the extension's one saving tool.
@@ -462,51 +461,6 @@ class SyncTests(unittest.TestCase):
                           {"uid": "u1", "docs": stored(WIN, rebuilt)})
         self.assertEqual(self.drawn(shown)["devices"], {WIN: rebuilt})
         self.assertEqual(shown["called"], [])  # no question from Claude for the same numbers
-
-    def test_with_sync_off_nothing_is_shared_and_the_saved_copy_is_cleared(self):
-        shown = self.show({"events": [{"data": {"data": local(devices={WIN: OTHER})}}]},
-                          {"uid": "u1", "docs": {"settings": {"sync": False}, **stored(WIN, OTHER)}})
-        # A copy left behind (a computer mid-upload when sync went off, a delete that failed) goes now.
-        self.assertEqual(sorted(shown["store"]["writes"]), [["delete", f"dev-{WIN}"], ["delete", f"dev-{WIN}~2026-12"]])
-        self.assertEqual(shown["store"]["docs"], {"settings": {"sync": False}})
-        page = self.drawn(shown)
-        self.assertEqual((page["devices"], page["sync"]), ({}, {"on": False}))
-        self.assertEqual([c["args"] for c in shown["called"]], [{"devices": {}}])
-
-    def test_a_refused_delete_doesnt_stop_sync_off(self):
-        shown = self.show({"events": [{"data": {"data": local(devices={WIN: OTHER})}}]},
-                          {"uid": "u1", "docs": {"settings": {"sync": False}, **stored(WIN, OTHER)},
-                           "failDelete": [f"dev-{WIN}"]})
-        self.assertEqual(shown["store"]["writes"], [["delete", f"dev-{WIN}~2026-12"]])
-        page = self.drawn(shown)
-        self.assertEqual((page["devices"], page["sync"]), ({}, {"on": False}))
-        self.assertEqual([c["args"] for c in shown["called"]], [{"devices": {}}])
-
-    def test_turning_sync_off_removes_every_computers_copy(self):
-        events = [{"data": {"data": local()}}, {"answer": {"saved": 1}}, {"message": {"cu": "sync", "on": False}}]
-        shown = self.show({"events": events}, {"uid": "u1", "docs": stored(WIN, OTHER)})
-        self.assertEqual(shown["store"]["docs"], {"settings": {"sync": False}})
-        page = self.drawn(shown)
-        self.assertEqual((page["devices"], page["sync"]), ({}, {"on": False}))
-        self.assertEqual(shown["called"][-1]["args"], {"devices": {}})
-        back = self.show({"events": events + [{"answer": {"saved": 0}}, {"message": {"cu": "sync", "on": True}}]},
-                         {"uid": "u1", "docs": stored(WIN, OTHER)})
-        self.assertEqual(back["store"]["docs"]["settings"], {"sync": True})
-        self.assertIn(f"dev-{ME}", back["store"]["docs"])
-        self.assertEqual(self.drawn(back)["sync"], {"on": True})
-
-    def test_clicks_while_the_switch_is_still_saving_wait(self):
-        events = [{"data": {"data": local()}}, {"answer": {"saved": 1}}, {"message": {"cu": "sync", "on": False}, "repeat": 3}]
-        shown = self.show({"events": events}, {"uid": "u1", "docs": stored(WIN, OTHER)})
-        self.assertEqual([w for w in shown["store"]["writes"] if w[1] == "settings"], [["set", "settings"]])
-        self.assertEqual(shown["store"]["docs"], {"settings": {"sync": False}})
-        self.assertEqual(self.drawn(shown)["sync"], {"on": False})
-
-    def test_only_the_drawn_page_can_turn_sync_off(self):
-        events = [{"data": {"data": local()}}, {"message": {"cu": "sync", "on": False}, "from": "elsewhere"}]
-        shown = self.show({"events": events}, {"uid": "u1", "docs": stored(WIN, OTHER)})
-        self.assertNotIn("settings", shown["store"]["docs"])
-        self.assertEqual(self.drawn(shown)["sync"], {"on": True})
 
     def test_without_the_data_capability_the_card_shows_this_computer(self):
         shown = self.show({"events": [{"data": {"data": local(devices={WIN: OTHER})}}]})

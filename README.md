@@ -148,14 +148,14 @@ The card only works inside the Claude desktop app with the extension turned on; 
 
 ### Several computers
 
-With the card on more than one computer, each one adds its Claude Code usage to your Claude account, and every card shows all of them: a switch picks **All computers**, **This computer** or one of the others, in both views. Totals add up, a day used on two computers counts once, and the longest task is the longest on any of them. Codex stays per computer, since its own usage page already covers your account.
+With the card on more than one computer, each one adds its Claude Code usage to your Claude account, and every card shows all of them: buttons pick **All computers**, **This computer** or one of the others, in both views and on the browser page. Totals add up, a day used on two computers counts once, and the longest task is the longest on any of them. Codex stays per computer, since its own usage page already covers your account.
 
 - **What's shared:** per day, the counts the page draws (messages, sessions, tokens and estimated cost per model, activity per hour, the longest task), plus the computer's name and system. Not your computer's user name, never a conversation.
 - **Where:** in your own private part of the card's data in your Claude account. Nobody you share the card with can read it.
 - **When:** whenever a card opens or refreshes on a computer, it saves that computer's usage and reads the others'. A computer you haven't opened the card on lately shows its usage as of then; the footer says when.
 - **The browser page** shows the other computers too, as this computer's card last saved them (to `devices.json`, through the extension).
 - **The name** is the computer's network name; change `name` in `device.json` next to the page to rename it. A computer set up again, or a new computer that took the old one's Claude Code history along, gets a new id. The old copy is removed once it has gone three days without updating, but only if its history is exactly the new computer's own, so it isn't counted twice. A `device.json` copied to a new computer with the home folder is noticed, and the new computer gets its own id.
-- **To stop:** click **⇄ Sync on** in the card. That removes every computer's copy from your account and empties `devices.json`; click again to start over.
+- **To stop:** publish the card again with only `mcp` in step 3 (no `db` or `user`). It then shows the computer it's open on and shares nothing. What was already shared stays in the card's data in your account until you delete the card.
 
 ## Tests
 
