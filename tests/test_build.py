@@ -321,7 +321,7 @@ class AggregationTests(BuildCase):
     def test_command_line_build_uses_config_override_and_script_relative_output(self):
         result = subprocess.run([sys.executable, str(self.fixture.app / "build.py")],
                                 cwd=self.fixture.root, env=self.fixture.env(), capture_output=True,
-                                text=True, timeout=15)
+                                text=True, encoding="utf-8", errors="replace", timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"wrote {self.fixture.app / 'index.html'}", result.stdout)
         self.assertTrue((self.fixture.app / "cache-v4.json").is_file())

@@ -711,7 +711,7 @@ def machine_key():
     try:
         if sys.platform == "darwin":
             out = subprocess.run(["/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
-                                 capture_output=True, text=True, timeout=5).stdout
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5).stdout
             found = re.search(r'"IOPlatformUUID" = "([^"]+)"', out)
             raw = found and found.group(1)
         elif sys.platform == "win32":

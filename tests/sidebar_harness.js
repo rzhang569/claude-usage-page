@@ -2,7 +2,7 @@
 // and prints what it showed. Input on stdin: {html, mcp: "none" | {events: [...]}, store}.
 // Each event is {data: payload} or {error: {code, message}}, delivered to the watch in order;
 // {click: label} presses that button on the note, {answer: payload} completes the oldest
-// call the card made with callTool, and {docs: {...}} replaces what the store holds.
+// call the card made with callTool ({refuse: {code}} fails it), and {docs: {...}} replaces what the store holds.
 // store, if given, is the artifact's data for one signed-in user: {uid, docs: {id: body}}.
 const vm = require("vm");
 
@@ -49,16 +49,19 @@ const sandbox = {
     claude: { use: async name => (name === "mcp" ? mcp : name === "db" ? db : name === "user" ? user : null) },
   },
   location: { reload() {} },
-  setTimeout, clearTimeout, JSON, console,
+  // The card's waits pass a thousand times faster here: its 5 s retry takes 5 ms.
+  setTimeout: (fn, ms) => setTimeout(fn, (ms || 0) / 1000), clearTimeout, JSON, console,
 };
 vm.createContext(sandbox);
 vm.runInContext(script, sandbox);
 
 setTimeout(async () => {
   for (const ev of (input.mcp && input.mcp.events) || []) {
-    if (ev.docs) docs = copy(ev.docs);  // another computer wrote meanwhile
+    if (ev.wait) await new Promise(r => setTimeout(r, ev.wait));  // let the card's own timers run
+    else if (ev.docs) docs = copy(ev.docs);  // another computer wrote meanwhile
     else if (ev.click) elements.note.children.find(c => c.textContent === ev.click).listeners.click();
     else if (ev.answer) calls.shift()({ payload: ev.answer });
+    else if (ev.refuse) calls.shift()(Promise.reject(Object.assign(new Error("refused"), ev.refuse)));
     else for (const w of watches.filter(w => w.live)) w.handler(ev.data ? { type: "data", result: { payload: ev.data } } : { type: "error", error: ev.error });
     await new Promise(r => setTimeout(r, 5));
   }
