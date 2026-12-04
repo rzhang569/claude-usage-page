@@ -212,9 +212,16 @@ async function syncOnce() {
     try {
       await mcpRef.callTool(SERVER, SAVE, { devices: others });
       saved = others;
-    } catch { /* the card shows them anyway */ }
+      retries = 0;
+    } catch {
+      // The card shows them anyway. A call made while Claude is still asking about something else
+      // (the first open asks about the data, then about saving) is cancelled: try again shortly.
+      if (retries < RETRY.length) setTimeout(sync, RETRY[retries++]);
+    }
   }
 }
+const RETRY = [5000, 20000, 60000];
+let retries = 0;
 
 async function sync() {
   if (syncing) { again = true; return; }

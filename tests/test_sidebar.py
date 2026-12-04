@@ -50,7 +50,8 @@ class BuildTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         with temp as out:
             result = subprocess.run([sys.executable, str(ROOT / "sidebar" / "make.py"), out], check=True,
-                                    capture_output=True, text=True, timeout=30)
+                                    capture_output=True, text=True, encoding="utf-8", timeout=30,
+                                    env={**os.environ, "PYTHONIOENCODING": "utf-8"})
             package = str(Path(out).resolve() / "claude-usage-page.mcpb")
         self.assertIn(f'"{package}"', result.stdout)
         spec = importlib.util.spec_from_file_location("make", ROOT / "sidebar" / "make.py")
@@ -109,7 +110,7 @@ class ExtensionTests(unittest.TestCase):
 
     def talk(self, *requests):
         lines = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
-        run = subprocess.run([NODE, str(SERVER)], input=lines, capture_output=True, text=True, timeout=30,
+        run = subprocess.run([NODE, str(SERVER)], input=lines, capture_output=True, text=True, encoding="utf-8", timeout=30,
                              env={**os.environ, "CLAUDE_USAGE_PAGE_DIR": str(self.home)})
         self.assertEqual(run.returncode, 0, run.stderr)
         return {r["id"]: r for r in map(json.loads, run.stdout.splitlines())}
@@ -454,6 +455,14 @@ class SyncTests(unittest.TestCase):
                                       {"data": {"data": local(generatedAt="2026-12-04T12:10:00")}}]},
                           {"uid": "u1", "docs": stored(WIN, OTHER)})
         self.assertEqual(self.drawn(later)["devices"], {WIN: OTHER})
+
+    def test_a_save_cancelled_while_claude_asks_about_something_else_is_tried_again(self):
+        events = [{"data": {"data": local()}}, {"refuse": {"code": "cancelled"}}, {"wait": 30}, {"answer": {"saved": 1}}]
+        shown = self.show({"events": events}, {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual([c["tool"] for c in shown["called"]], ["save_devices", "save_devices"])
+        # Once saved, nothing more to send.
+        later = self.show({"events": events + [{"wait": 30}]}, {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual(len(later["called"]), 2)
 
     def test_a_rebuild_with_nothing_new_isnt_saved_again(self):
         rebuilt = {**OTHER, "generatedAt": "2026-12-04T14:00:00"}

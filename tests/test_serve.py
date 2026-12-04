@@ -134,7 +134,7 @@ class ServerTests(unittest.TestCase):
     def test_build_subprocess_output_is_served_without_server_restart(self):
         result = subprocess.run([sys.executable, str(self.fixture.app / "build.py")],
                                 cwd=self.fixture.root, env=self.fixture.env(),
-                                capture_output=True, text=True, timeout=15)
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         built = self.page.read_bytes()
         self.assertIn(b"const ALL = {", built)
