@@ -899,6 +899,11 @@ document.addEventListener("mousemove", e => {
 document.addEventListener("mouseleave", () => tip.hidden = true);
 let resizing;
 addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(draw, 150); });
+// In the sidebar card, tell the card the reader is using it: Claude lets the card save for the
+// browser page only right after the reader does something.
+for (const type of ["pointerdown", "keydown"]) document.addEventListener(type, () => {
+  try { if (parent !== window) parent.postMessage({ cu: "touch" }, "*"); } catch {}
+}, true);
 load();
 draw();
 </script>

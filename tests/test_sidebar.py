@@ -484,6 +484,30 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(no["called"]), 1)
         self.assertTrue(no["ask"]["hidden"])
 
+    def test_once_saved_before_a_touch_in_the_card_catches_the_browser_page_up(self):
+        # The browser page already has this computer list, only older: no line, the next touch saves.
+        older = {**OTHER, "data": {**OTHER["data"], "totals": {"sessions": 1, "messages": 2}}}
+        newer = stored(WIN, OTHER)
+        events = [{"data": {"data": local(devices={WIN: older})}}, {"refuse": {"code": "cancelled"}}]
+        shown = self.show({"events": events}, {"uid": "u1", "docs": newer})
+        self.assertTrue(shown["ask"]["hidden"])
+        touched = self.show({"events": events + [{"message": {"cu": "touch"}}, {"answer": {"saved": 1}}]},
+                            {"uid": "u1", "docs": newer})
+        self.assertEqual([c["args"] for c in touched["called"]], [{"devices": {WIN: OTHER}}] * 2)
+        # Only the drawn page counts, and a touch with nothing to save sends nothing.
+        stray = self.show({"events": events + [{"message": {"cu": "touch"}, "from": "elsewhere"}]}, {"uid": "u1", "docs": newer})
+        self.assertEqual(len(stray["called"]), 1)
+        again = self.show({"events": events + [{"message": {"cu": "touch"}}, {"answer": {"saved": 1}},
+                                               {"message": {"cu": "touch"}}]}, {"uid": "u1", "docs": newer})
+        self.assertEqual(len(again["called"]), 2)
+
+    def test_a_touch_never_starts_the_first_question(self):
+        # Never saved on this computer: Claude would ask, so only the line's button does that.
+        events = [{"data": {"data": local()}}, {"refuse": {"code": "cancelled"}}, {"message": {"cu": "touch"}}]
+        shown = self.show({"events": events}, {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual(len(shown["called"]), 1)
+        self.assertFalse(shown["ask"]["hidden"])
+
     def test_a_rebuild_with_nothing_new_isnt_saved_again(self):
         rebuilt = {**OTHER, "generatedAt": "2026-12-04T14:00:00"}
         shown = self.show({"events": [{"data": {"data": local(devices={WIN: OTHER})}}]},
