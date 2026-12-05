@@ -7,9 +7,14 @@
 <style>
   :root { color-scheme: light dark; }
   html, body { margin: 0; height: 100%; background: #f5f4ef; }
+  body { display: flex; flex-direction: column; }
   @media (prefers-color-scheme: dark) { html, body { background: #262624; } }
-  #page { display: block; border: 0; width: 100%; height: 100vh; }
-  #page[hidden], #note[hidden] { display: none; }
+  #page { display: block; border: 0; width: 100%; flex: 1; min-height: 0; }
+  #page[hidden], #note[hidden], #ask[hidden] { display: none; }
+  #ask { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px;
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #3d3b36; background: #e9e6dc; }
+  #ask button { font: inherit; font-weight: 600; padding: 4px 12px; border-radius: 7px; border: 0; background: #d97757; color: #fff; cursor: pointer; flex: none; }
+  @media (prefers-color-scheme: dark) { #ask { color: #e8e6df; background: #33312d; } }
   #note { font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #6b6a65; padding: 28px; max-width: 520px; }
   @media (prefers-color-scheme: dark) { #note { color: #a8a6a0; } }
   #note button { font: inherit; margin-top: 10px; padding: 6px 12px; border-radius: 8px; border: 1px solid #c9c7bf; background: transparent; color: inherit; cursor: pointer; }
@@ -17,6 +22,7 @@
 </style>
 </head>
 <body>
+<div id="ask" hidden><span id="asktext"></span><button id="askbtn"></button></div>
 <div id="note">Loading your usage…</div>
 <iframe id="page" title="Claude Code and Codex usage" hidden></iframe>
 <script>
@@ -27,7 +33,7 @@ const PAGE = /*__PAGE__*/"";
 const REFRESH = '<meta http-equiv="refresh" content="600">\n';
 const SERVER = "host:Claude_Usage_Page", TOOL = "get_usage", SAVE = "save_devices";
 const REPO = "https://github.com/rzhang569/claude-usage-page";
-const frame = document.getElementById("page"), note = document.getElementById("note");
+const frame = document.getElementById("page"), note = document.getElementById("note"), ask = document.getElementById("ask");
 let shown = null, stop = null, current = null, mcpRef = null;
 // Device sync: what the other computers' usage looks like as last read from the user's Claude account;
 // null until a sync has run (or when it can't run here).
@@ -42,6 +48,7 @@ const PASSING = ["approval_required", "consent_required", "server_unavailable", 
 
 // Every message replaces the card: the old data is unloaded, not just hidden.
 function say(text, action) {
+  ask.hidden = true;
   frame.hidden = true;
   frame.srcdoc = "";
   shown = null;
@@ -215,23 +222,37 @@ async function syncOnce() {
   // (a second call while Claude asks about the first would be cancelled).
   // A pass that had to leave a computer out for now doesn't cut it from the browser page either.
   if (mcpRef && !partial && content(others) !== content(saved)) {
-    try {
-      await mcpRef.callTool(SERVER, SAVE, { devices: others });
-      saved = others;
-      retries = 0;
-    } catch (e) {
-      // The card shows them anyway. A call made while Claude is still asking about something else
-      // (the first open asks about the data, then about saving) is cancelled: try again shortly.
-      // A "no" from the user, or a card taken down meanwhile, isn't asked again.
-      if (e && e.code === "cancelled" && retries < RETRY.length) {
-        const asked = era;
-        setTimeout(() => era === asked && sync(), RETRY[retries++]);
-      }
-    }
+    await save(others);
   }
 }
-const RETRY = [5000, 20000, 60000];
-let retries = 0;
+
+// Claude asks before the card saves, but only right after the user does something in the card: a
+// save the card starts on its own is cancelled without a question until the user has said "always
+// allow". So a cancelled save puts up one line with a button, and the click asks. A "no" isn't asked
+// again while the card stays open.
+let declined = false;
+async function save(others) {
+  if (declined) return;
+  try {
+    await mcpRef.callTool(SERVER, SAVE, { devices: others });
+    saved = others;
+    ask.hidden = true;
+  } catch (e) {
+    if (e && e.code === "cancelled") offer();
+    else { declined = true; ask.hidden = true; }
+  }
+}
+function offer() {
+  if (shown === null) return;  // the card was taken down meanwhile
+  const zh = /^zh/i.test(navigator.language || "");
+  document.getElementById("asktext").textContent = zh ? "让浏览器页面也显示你的其他电脑" : "Show your other computers on the browser page too";
+  document.getElementById("askbtn").textContent = zh ? "允许" : "Allow";
+  ask.hidden = false;
+}
+document.getElementById("askbtn").addEventListener("click", () => {
+  ask.hidden = true;
+  save(devices || {});  // straight from the click, so Claude can ask
+});
 
 async function sync() {
   if (syncing) { again = true; return; }
