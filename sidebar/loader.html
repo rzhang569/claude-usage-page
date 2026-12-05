@@ -222,26 +222,37 @@ async function syncOnce() {
   // (a second call while Claude asks about the first would be cancelled).
   // A pass that had to leave a computer out for now doesn't cut it from the browser page either.
   if (mcpRef && !partial && content(others) !== content(saved)) {
-    await save(others);
+    await save(others, false);
   }
 }
 
-// Claude asks before the card saves, but only right after the user does something in the card: a
-// save the card starts on its own is cancelled without a question until the user has said "always
-// allow". So a cancelled save puts up one line with a button, and the click asks. A "no" isn't asked
-// again while the card stays open.
-let declined = false;
-async function save(others) {
-  if (declined) return;
+// Claude lets the card save only right after the user does something in it: a save the card starts
+// on its own is cancelled, even after "always allow". So the card saves when the user touches it,
+// and once that has worked (Claude asks the first time) it goes unnoticed. Until then, and whenever
+// the browser page lacks a computer altogether, one line with a button asks. A "no" isn't asked again
+// while the card stays open.
+let declined = false, pending = false, saving = false, savedOnce = false;
+async function save(others, fromUser) {
+  if (declined || saving) return;
+  saving = true;
   try {
     await mcpRef.callTool(SERVER, SAVE, { devices: others });
     saved = others;
+    savedOnce = true;
+    pending = false;
     ask.hidden = true;
   } catch (e) {
-    if (e && e.code === "cancelled") offer();
-    else { declined = true; ask.hidden = true; }
+    if (e && e.code === "cancelled") {
+      pending = true;
+      // Only out of date: the next touch catches up. Missing a computer, or never saved: ask.
+      if (fromUser || !touchSaves() || Object.keys(others).some(id => !(id in saved))) offer();
+    } else { declined = true; ask.hidden = true; }
+  } finally {
+    saving = false;
   }
 }
+// A touch saves without a surprise question only once a save has gone through before.
+const touchSaves = () => savedOnce || Object.keys(saved).length > 0;
 function offer() {
   if (shown === null) return;  // the card was taken down meanwhile
   const zh = /^zh/i.test(navigator.language || "");
@@ -251,7 +262,12 @@ function offer() {
 }
 document.getElementById("askbtn").addEventListener("click", () => {
   ask.hidden = true;
-  save(devices || {});  // straight from the click, so Claude can ask
+  save(devices || {}, true);  // straight from the click, so Claude can ask
+});
+// The drawn page says when the user clicks or types in it.
+window.addEventListener("message", e => {
+  if (e.source !== frame.contentWindow || !isObj(e.data) || e.data.cu !== "touch") return;
+  if (pending && devices && touchSaves()) save(devices, true);
 });
 
 async function sync() {

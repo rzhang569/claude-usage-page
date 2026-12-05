@@ -1,7 +1,7 @@
 // Runs the sidebar card's loader script against a stand-in for the page and the Claude app,
 // and prints what it showed. Input on stdin: {html, mcp: "none" | {events: [...]}, store}.
 // Each event is {data: payload} or {error: {code, message}}, delivered to the watch in order;
-// {click: label} presses that button on the note, {press: id} one of the card's own buttons, {answer: payload} completes the oldest
+// {click: label} presses that button on the note, {press: id} one of the card's own buttons, {message: data} a message from the drawn page, {answer: payload} completes the oldest
 // call the card made with callTool ({refuse: {code}} fails it), and {docs: {...}} replaces what the store holds.
 // store, if given, is the artifact's data for one signed-in user: {uid, docs: {id: body}, failDelete: [ids]}.
 const vm = require("vm");
@@ -21,7 +21,7 @@ function element() {
 }
 const elements = { note: element(), page: element(), ask: element(), asktext: element(), askbtn: element() };
 elements.ask.hidden = true;
-const watches = [], calls = [], called = [], writes = [];
+const watches = [], calls = [], called = [], writes = [], heard = [];
 let stopped = 0;
 const mcp = input.mcp === "none" ? null : {
   watchTool(server, tool, args, handler, options) {
@@ -49,6 +49,7 @@ const sandbox = {
   document: { getElementById: id => elements[id], createElement: () => element() },
   window: {
     claude: { use: async name => (name === "mcp" ? mcp : name === "db" ? db : name === "user" ? user : null) },
+    addEventListener: (type, fn) => { if (type === "message") heard.push(fn); },
   },
   location: { reload() {} },
   // The card's waits pass a thousand times faster here: its 5 s retry takes 5 ms.
@@ -59,7 +60,8 @@ vm.runInContext(script, sandbox);
 
 setTimeout(async () => {
   for (const ev of (input.mcp && input.mcp.events) || []) {
-    if (ev.press) elements[ev.press].listeners.click();  // a button of the card's own, by id
+    if (ev.message) for (const fn of heard) fn({ source: ev.from === "elsewhere" ? {} : elements.page.contentWindow, data: ev.message });
+    else if (ev.press) elements[ev.press].listeners.click();  // a button of the card's own, by id
     else if (ev.wait) await new Promise(r => setTimeout(r, ev.wait));  // let the card's own timers run
     else if (ev.docs) docs = copy(ev.docs);  // another computer wrote meanwhile
     else if (ev.click) elements.note.children.find(c => c.textContent === ev.click).listeners.click();
