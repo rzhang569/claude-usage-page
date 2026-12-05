@@ -266,10 +266,10 @@ class PageTests(unittest.TestCase):
     def test_book_line_counts_input_and_output_but_not_cache(self):
         models = {OPUS: [20000, 10000, 0, 9000000]}
         self.assertEqual(self.page(data(models=models))["elements"]["fun"]["text"],
-                         "You’ve used about as many tokens as The Little Prince.")
+                         "Counting input and output only, that’s about the length of The Little Prince.")
         models = {OPUS: [50000, 0, 0, 9000000]}
         line = self.page(data(models=models))["elements"]["fun"]["text"]
-        self.assertRegex(line, r"^You’ve used ~2× more tokens than The Little Prince\.$")
+        self.assertRegex(line, r"^Counting input and output only, that’s ~2× the length of The Little Prince\.$")
         self.assertEqual(self.page(data(models={OPUS: [10, 0, 0, 9000000]}))["elements"]["fun"]["text"], "")
 
     def test_models_page_hides_tiny_models_and_hover_lists_the_whole_day(self):
