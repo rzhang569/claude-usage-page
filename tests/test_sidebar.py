@@ -467,17 +467,22 @@ class SyncTests(unittest.TestCase):
                           {"uid": "u1", "docs": stored(WIN, OTHER)})
         self.assertEqual(self.drawn(later)["devices"], {WIN: OTHER})
 
-    def test_a_save_cancelled_while_claude_asks_about_something_else_is_tried_again(self):
-        events = [{"data": {"data": local()}}, {"refuse": {"code": "cancelled"}}, {"wait": 30}, {"answer": {"saved": 1}}]
+    def test_a_save_claude_cancelled_waits_for_a_click(self):
+        # Claude cancels a save the card starts on its own until the user has said "always allow".
+        events = [{"data": {"data": local()}}, {"refuse": {"code": "cancelled"}}]
         shown = self.show({"events": events}, {"uid": "u1", "docs": stored(WIN, OTHER)})
-        self.assertEqual([c["tool"] for c in shown["called"]], ["save_devices", "save_devices"])
-        # A "no" from the user isn't asked again.
-        no = self.show({"events": [{"data": {"data": local()}}, {"refuse": {"code": "approval_denied"}}, {"wait": 90}]},
+        self.assertEqual(len(shown["called"]), 1)
+        self.assertEqual(shown["ask"], {"hidden": False, "text": "Show your other computers on the browser page too", "button": "Allow"})
+        clicked = self.show({"events": events + [{"press": "askbtn"}, {"answer": {"saved": 1}}]},
+                            {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual([c["args"] for c in clicked["called"]], [{"devices": {WIN: OTHER}}] * 2)
+        self.assertTrue(clicked["ask"]["hidden"])
+        # A "no" from the user isn't asked again, by line or by the next refresh.
+        no = self.show({"events": [{"data": {"data": local()}}, {"refuse": {"code": "approval_denied"}},
+                                   {"data": {"data": local(generatedAt="2026-12-04T12:10:00")}}]},
                        {"uid": "u1", "docs": stored(WIN, OTHER)})
         self.assertEqual(len(no["called"]), 1)
-        # Once saved, nothing more to send.
-        later = self.show({"events": events + [{"wait": 30}]}, {"uid": "u1", "docs": stored(WIN, OTHER)})
-        self.assertEqual(len(later["called"]), 2)
+        self.assertTrue(no["ask"]["hidden"])
 
     def test_a_rebuild_with_nothing_new_isnt_saved_again(self):
         rebuilt = {**OTHER, "generatedAt": "2026-12-04T14:00:00"}

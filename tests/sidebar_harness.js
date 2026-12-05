@@ -1,7 +1,7 @@
 // Runs the sidebar card's loader script against a stand-in for the page and the Claude app,
 // and prints what it showed. Input on stdin: {html, mcp: "none" | {events: [...]}, store}.
 // Each event is {data: payload} or {error: {code, message}}, delivered to the watch in order;
-// {click: label} presses that button on the note, {answer: payload} completes the oldest
+// {click: label} presses that button on the note, {press: id} one of the card's own buttons, {answer: payload} completes the oldest
 // call the card made with callTool ({refuse: {code}} fails it), and {docs: {...}} replaces what the store holds.
 // store, if given, is the artifact's data for one signed-in user: {uid, docs: {id: body}, failDelete: [ids]}.
 const vm = require("vm");
@@ -19,7 +19,8 @@ function element() {
     addEventListener(type, fn) { this.listeners[type] = fn; },
   };
 }
-const elements = { note: element(), page: element() };
+const elements = { note: element(), page: element(), ask: element(), asktext: element(), askbtn: element() };
+elements.ask.hidden = true;
 const watches = [], calls = [], called = [], writes = [];
 let stopped = 0;
 const mcp = input.mcp === "none" ? null : {
@@ -51,14 +52,15 @@ const sandbox = {
   },
   location: { reload() {} },
   // The card's waits pass a thousand times faster here: its 5 s retry takes 5 ms.
-  setTimeout: (fn, ms) => setTimeout(fn, (ms || 0) / 1000), clearTimeout, JSON, console,
+  setTimeout: (fn, ms) => setTimeout(fn, (ms || 0) / 1000), clearTimeout, JSON, console, navigator: { language: "en-US" },
 };
 vm.createContext(sandbox);
 vm.runInContext(script, sandbox);
 
 setTimeout(async () => {
   for (const ev of (input.mcp && input.mcp.events) || []) {
-    if (ev.wait) await new Promise(r => setTimeout(r, ev.wait));  // let the card's own timers run
+    if (ev.press) elements[ev.press].listeners.click();  // a button of the card's own, by id
+    else if (ev.wait) await new Promise(r => setTimeout(r, ev.wait));  // let the card's own timers run
     else if (ev.docs) docs = copy(ev.docs);  // another computer wrote meanwhile
     else if (ev.click) elements.note.children.find(c => c.textContent === ev.click).listeners.click();
     else if (ev.answer) calls.shift()({ payload: ev.answer });
@@ -72,6 +74,7 @@ setTimeout(async () => {
     note: { hidden: note.hidden, text: note.textContent, buttons: note.children.map(c => c.textContent).filter(Boolean) },
     page: { hidden: page.hidden, srcdoc: page.srcdoc, loads: page.loads },
     first: page.first || null,
+    ask: { hidden: elements.ask.hidden, text: elements.asktext.textContent, button: elements.askbtn.textContent },
     watches: watches.map(({ server, tool, args, options }) => ({ server, tool, args, options })),
     stopped,
     called,
