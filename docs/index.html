@@ -672,8 +672,8 @@ const EN = {
     (left ? " Not priced: models without a listed price and history kept only as totals." : "") +
     (until ? ` Days through ${until} are priced from the transcripts still on this computer, which may not cover all of that usage.` : ""),
   reviewed: d => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
-  book: b => b.en, times: (n, b) => `You’ve used ~${group(n)}× more tokens than ${b}.`,
-  same: b => `You’ve used about as many tokens as ${b}.`,
+  book: b => b.en, times: (n, b) => `Counting input and output only, that’s ~${group(n)}× the length of ${b}.`,
+  same: b => `Counting input and output only, that’s about the length of ${b}.`,
   chart: "Tokens per day by model", today: v => `Today · peak ${v}/day`,
   heads: ["Model", "Tokens", "Share", "Input", "Output", "Cache write", "Cache read"], apiCost: "API cost",
   apiTip: api => `At ${api} list prices; a subscription is billed separately`,
