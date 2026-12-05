@@ -1,6 +1,6 @@
 {
   "about": "API list prices used for the page's cost estimate: what the recorded usage would cost through the API. Subscriptions are billed separately. Update when a model or price changes; the page shows the reviewed date.",
-  "reviewed": "2026-11-20",
+  "reviewed": "2026-12-05",
   "claude": {
     "source": "https://platform.claude.com/docs/en/about-claude/pricing",
     "unit": "USD per million tokens: input, output, cache write 5m, cache write 1h, cache read",
@@ -52,7 +52,7 @@
       "gpt-6.1-terra": {"short": [1, 5, 1.25, 0.05], "long": [2, 7.5, 2.5, 0.1]},
       "gpt-6-luna": {"short": [0.1, 0.5, 0.125, 0.01], "long": [0.2, 0.75, 0.25, 0.02]},
       "gpt-6-sol": {"short": [2, 10, 2.5, 0.2], "long": [4, 15, 5, 0.4]},
-      "gpt-5.6-sol": {"short": [4, 20, 5, 0.4], "long": [8, 30, 10, 0.8]},
+      "gpt-5.6-sol": {"short": [5, 30, 6.25, 0.5], "long": [10, 45, 12.5, 1]},
       "gpt-5.6-terra": {"short": [2, 12, 2.5, 0.2], "long": [4, 18, 5, 0.4]},
       "gpt-5.6-luna": {"short": [0.2, 1.2, 0.25, 0.02], "long": [0.4, 1.8, 0.5, 0.04]},
       "gpt-5.5": {"short": [5, 30, null, 0.5], "long": [10, 45, null, 1]},
