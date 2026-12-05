@@ -58,13 +58,14 @@ def demo_tool(today, seed, mix, activity, volume):
 
 def demo_data(today):
     pricing = {"reviewed": PRICES["reviewed"], "claude": PRICES["claude"]["source"], "openai": PRICES["openai"]["source"]}
-    # A second computer, so the demo shows the computer dropdown.
-    other = {"name": "Desktop", "platform": "win32", "generatedAt": f"{today.isoformat()}T18:05:00",
-             "data": demo_tool(today, 13, MIX, 0.45, 0.5)}
+    # A second computer, so the demo shows the computer dropdown: last opened late yesterday.
+    before = today - dt.timedelta(days=1)
+    other = {"name": "Desktop", "platform": "win32", "generatedAt": f"{before.isoformat()}T23:40:00",
+             "data": demo_tool(before, 13, MIX, 0.45, 0.5)}
     return {"generatedAt": f"{today.isoformat()}T21:30:00", "user": "demo", "claude": True, "pricing": pricing,
-            "device": {"id": "demo-laptop", "name": "Laptop", "platform": "darwin"}, "devices": {"demo-desktop": other},
             **demo_tool(today, 7, MIX, 0.85, 1),
-            "codex": demo_tool(today, 11, CODEX_MIX, 0.6, 0.4)}
+            "codex": demo_tool(today, 11, CODEX_MIX, 0.6, 0.4),
+            "device": {"id": "demo-laptop", "name": "Laptop", "platform": "darwin"}, "devices": {"demo-desktop": other}}
 
 
 def main():
