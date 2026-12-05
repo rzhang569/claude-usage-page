@@ -501,6 +501,27 @@ class SyncTests(unittest.TestCase):
                                                {"message": {"cu": "touch"}}]}, {"uid": "u1", "docs": newer})
         self.assertEqual(len(again["called"]), 2)
 
+    def test_a_touch_claude_turned_away_leaves_it_to_the_button(self):
+        older = {**OTHER, "data": {**OTHER["data"], "totals": {"sessions": 1, "messages": 2}}}
+        events = [{"data": {"data": local(devices={WIN: older})}}, {"refuse": {"code": "cancelled"}},
+                  {"message": {"cu": "touch"}}, {"refuse": {"code": "cancelled"}}, {"message": {"cu": "touch"}}]
+        shown = self.show({"events": events}, {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual(len(shown["called"]), 2)
+        self.assertFalse(shown["ask"]["hidden"])
+        pressed = self.show({"events": events + [{"press": "askbtn"}]}, {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual(len(pressed["called"]), 3)
+
+    def test_copies_found_during_a_save_go_with_the_next_touch(self):
+        older = {**OTHER, "data": {**OTHER["data"], "totals": {"sessions": 1, "messages": 2}}}
+        later = {**OTHER, "data": {**OTHER["data"], "totals": {"sessions": 9, "messages": 99}}}
+        events = [{"data": {"data": local(devices={WIN: older})}}, {"refuse": {"code": "cancelled"}},
+                  {"message": {"cu": "touch"}}, {"docs": stored(WIN, later)},
+                  {"data": {"data": local(generatedAt="2026-12-04T12:05:00", devices={WIN: older})}}, {"wait": 50},
+                  {"answer": {"saved": 1}}, {"message": {"cu": "touch"}}, {"answer": {"saved": 1}}]
+        shown = self.show({"events": events}, {"uid": "u1", "docs": stored(WIN, OTHER)})
+        self.assertEqual([c["args"]["devices"][WIN]["data"]["totals"]["messages"] for c in shown["called"]][-1], 99)
+        self.assertEqual(len(shown["called"]), 3)
+
     def test_a_touch_never_starts_the_first_question(self):
         # Never saved on this computer: Claude would ask, so only the line's button does that.
         events = [{"data": {"data": local()}}, {"refuse": {"code": "cancelled"}}, {"message": {"cu": "touch"}}]

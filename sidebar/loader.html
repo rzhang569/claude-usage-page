@@ -230,8 +230,8 @@ async function syncOnce() {
 // on its own is cancelled, even after "always allow". So the card saves when the user touches it,
 // and once that has worked (Claude asks the first time) it goes unnoticed. Until then, and whenever
 // the browser page lacks a computer altogether, one line with a button asks. A "no" isn't asked again
-// while the card stays open.
-let declined = false, pending = false, saving = false, savedOnce = false;
+// while the card stays open, and a touch that Claude turned away leaves it to the button.
+let declined = false, pending = false, saving = false, savedOnce = false, held = false;
 async function save(others, fromUser) {
   if (declined || saving) return;
   saving = true;
@@ -239,11 +239,14 @@ async function save(others, fromUser) {
     await mcpRef.callTool(SERVER, SAVE, { devices: others });
     saved = others;
     savedOnce = true;
-    pending = false;
+    held = false;
+    // A refresh may have found newer copies while this call was out: the next touch saves those.
+    pending = content(devices || {}) !== content(saved);
     ask.hidden = true;
   } catch (e) {
     if (e && e.code === "cancelled") {
       pending = true;
+      if (fromUser) held = true;
       // Only out of date: the next touch catches up. Missing a computer, or never saved: ask.
       if (fromUser || !touchSaves() || Object.keys(others).some(id => !(id in saved))) offer();
     } else { declined = true; ask.hidden = true; }
@@ -267,7 +270,7 @@ document.getElementById("askbtn").addEventListener("click", () => {
 // The drawn page says when the user clicks or types in it.
 window.addEventListener("message", e => {
   if (e.source !== frame.contentWindow || !isObj(e.data) || e.data.cu !== "touch") return;
-  if (pending && devices && touchSaves()) save(devices, true);
+  if (pending && !held && devices && touchSaves()) save(devices, true);
 });
 
 async function sync() {
