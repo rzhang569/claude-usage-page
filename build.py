@@ -37,7 +37,7 @@ BASE = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 ROOT = os.path.join(BASE, "projects")
 STATS = os.path.join(BASE, "stats-cache.json")
 CODEX = os.path.abspath(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"))
-# Antigravity has no setting that moves its folder: ANTIGRAVITY_CLI_HOME is this page's own.
+# Antigravity has no setting that moves its folder: ANTIGRAVITY_CLI_HOME is this page's own, for its tests.
 ANTIGRAVITY = os.path.abspath(os.environ.get("ANTIGRAVITY_CLI_HOME") or os.path.expanduser("~/.gemini/antigravity-cli"))
 CACHE = os.path.join(HERE, "cache-v4.json")
 # Earlier releases keep a version 3 cache in cache.json, and can't read this one's entries. It is
@@ -62,7 +62,7 @@ CODEX_BACKGROUND = ("guardian_review", "subagent")  # threads that are not sessi
 # are parsed again; files deleted since keep their counts and are left unpriced.
 NEEDS = ("k", "p")
 CODEX_NEEDS = ("k", "s", "rec", "mt", "wt", "inh", "recs")  # entries cached without these are read again
-ANTIGRAVITY_NEEDS = ("u", "q", "a")
+ANTIGRAVITY_NEEDS = ("u", "q", "a", "x")
 # Antigravity puts the reasoning effort at the end of a model's name: gemini-4-hydrogen-high.
 EFFORT = re.compile(r"-(none|minimal|low|medium|high|xhigh|max)$")
 # Codex service tiers: standard ones price at the standard rates; any other tier is left unpriced.
@@ -682,29 +682,29 @@ def codex_data(cache, prices=None):
 
 def parse_antigravity(path, held=None):
     """One Antigravity CLI conversation log. u: its model calls, [time, model, [input, output, cache
-    write, cache read]]; q: times of the user's messages; a: times of replies with text. Each is keyed
-    by step and time, so a row written again counts once, and so does one a forked conversation copied
+    write, cache read]]; q: times of the user's messages; a: times of replies with text; x: times of
+    everything the model did, tool results included, which time the tasks. Each is keyed by step and time, so a row written again counts once, and so does one a forked conversation copied
     (see antigravity_data). Read incrementally like parse; a last line still being written waits.
 
     input_tokens leaves out cached tokens, and output_tokens includes thinking, which Google bills as
     output. Cache writes aren't recorded. transcript_full.jsonl, beside this file, repeats the same counts."""
     with open(path, "rb") as f:
         offset = resume_point(f, held)
-        entry = held if offset else {"u": {}, "q": {}, "a": {}}
+        entry = held if offset else {"u": {}, "q": {}, "a": {}, "x": {}}
         f.seek(offset)
         for raw in f:
             if not raw.endswith(b"\n"):
                 break
             offset += len(raw)
-            if b"USER_INPUT" not in raw and b"PLANNER_RESPONSE" not in raw:
-                continue
             try:
                 row = json.loads(raw.decode("utf-8", "ignore"))
                 kind, t = row.get("type"), epoch(row["created_at"])
                 key = f'{row.get("step_index")}|{row["created_at"]}'
                 if kind == "USER_INPUT" and row.get("source") == "USER_EXPLICIT":
                     entry["q"][key] = t
-                elif kind == "PLANNER_RESPONSE":
+                elif row.get("source") == "MODEL":
+                    entry["x"][key] = t
+                if kind == "PLANNER_RESPONSE":
                     counts = [int(row.get(name) or 0) for name in ("input_tokens", "output_tokens")] \
                         + [0, int(row.get("cache_read_tokens") or 0)]
                     if any(counts):
@@ -742,7 +742,7 @@ def antigravity_data(cache, prices=None):
     def day(key):
         return days.setdefault(key, {"m": 0, "tm": {}, "sp": [0, 0, 0, 0], "sc": 0})
 
-    seen = set()
+    seen, said = set(), set()
     for path, entry in sorted(files.items()):
         # A forked conversation's log can open with its parent's rows: what it holds up to the last
         # call another conversation already counted is that copy.
@@ -761,16 +761,18 @@ def antigravity_data(cache, prices=None):
             models[model] = add(models.get(model, [0, 0, 0, 0]), counts)
             if prices:
                 add_cost(d, model, *antigravity_cost(prices, model, counts, key), sum(counts))
-        asked, answered = ([t for t in entry[name].values() if t > copied] for name in ("q", "a"))
+        asked, answered = ([t for key, t in entry[name].items() if not (copied and key in said)]
+                           for name in ("q", "a"))
+        said.update(entry["q"], entry["a"])
         for t in asked + answered:
             key = local_day(t)
             day(key)["m"] += 1
             totals["messages"] += 1
             hours.setdefault(key, [0] * 24)[dt.datetime.fromtimestamp(t).hour] += 1
-        if asked:  # a subagent's log has no message from the user
-            day(local_day(min(asked)))["sc"] += 1
+        if entry["q"]:  # a subagent's log has no message from the user
+            day(local_day(min(asked or entry["q"].values())))["sc"] += 1
             totals["sessions"] += 1
-            steps = [(t, True) for t in asked] + [(u[0], False) for u in entry["u"].values() if u[0] > copied]
+            steps = [(t, True) for t in asked] + [(t, False) for t in entry["x"].values()]
             for t, starts in sorted(steps, key=lambda step: (step[0], not step[1])):
                 track_task(tasks, path, t, starts)
     if not days:

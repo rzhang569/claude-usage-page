@@ -1032,9 +1032,28 @@ class AntigravityTests(BuildCase):
                 path = self.write(self.conversation() + later, name)
                 found = self.built()
                 self.assertEqual(found["models"], {"gemini-4-hydrogen": [1310, 255, 0, 2100]})
-                self.assertEqual(found["totals"]["messages"], 4)
+                self.assertEqual(found["totals"], {"sessions": 2, "messages": 4})
                 path.unlink()
                 Path(self.build.CACHE).unlink()
+
+    def test_a_fork_made_before_the_last_answer_counts_that_message_once(self):
+        asked = self.conversation() + [self.ask(4, "2026-12-03T02:00:00Z")]
+        self.write(asked)
+        for name in ("another", "two"):
+            with self.subTest(name=name):
+                path = self.write(asked + [self.call(5, "2026-12-03T02:01:00Z", (1, 1, 1))], name)
+                self.assertEqual(self.built()["totals"], {"sessions": 2, "messages": 3})
+                path.unlink()
+                Path(self.build.CACHE).unlink()
+
+    def test_a_long_tool_run_is_part_of_the_task_but_a_pause_is_not(self):
+        tool = {"step_index": 2, "source": "MODEL", "type": "GENERIC", "created_at": "2026-12-03T01:25:00Z"}
+        rows = [self.ask(0, "2026-12-03T01:00:00Z"), self.call(1, "2026-12-03T01:01:00Z", (1, 1, 1)), tool,
+                self.call(3, "2026-12-03T01:45:00Z", (1, 1, 1))]
+        self.write(rows)
+        self.assertEqual(self.built()["tasks"], {"2026-12-02": 2700})
+        self.write([row for row in rows if row is not tool], "one")
+        self.assertEqual(self.built()["tasks"], {"2026-12-02": 60})
 
     def test_calls_that_only_look_alike_both_count(self):
         # Two conversations started in the same second, and one step written twice after a rewind.
@@ -1043,7 +1062,12 @@ class AntigravityTests(BuildCase):
                     self.call(1, "2026-12-03T01:05:00Z", (1000, 201, 0))], "two")
         found = self.built()
         self.assertEqual(found["models"]["gemini-4-hydrogen"], [3300, 652, 0, 900])
-        self.assertEqual(found["totals"]["sessions"], 2)
+        self.assertEqual(found["totals"], {"sessions": 2, "messages": 3})
+
+    def test_a_fork_is_a_session_of_the_day_it_went_on(self):
+        self.write(self.conversation())
+        self.write(self.conversation() + [self.ask(4, "2026-12-05T17:00:00Z")], "two")
+        self.assertEqual({key: d["sc"] for key, d in self.built()["days"].items()}, {"2026-12-02": 1, "2026-12-05": 1})
 
     def test_a_subagent_adds_tokens_but_is_not_a_session(self):
         self.write([{"step_index": 0, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "created_at": "2026-12-03T01:00:00Z"},
