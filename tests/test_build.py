@@ -213,6 +213,41 @@ class AggregationTests(BuildCase):
         data = self.run_build()
         self.assertEqual(data["totals"], {"messages": 101, "sessions": 10})
 
+    def forked(self, parent, fork, names=("parent", "fork")):
+        """Sessions per day of a parent and a fork, each (own rows before the shared ones, own rows after)."""
+        self.fixture.clear_transcripts()
+        shared = ("2026-02-01T12:00:00Z", "2026-02-02T12:00:00Z")
+        for name, (before, after) in zip(names, (parent, fork)):
+            self.fixture.write_transcript(f"fork/{name}.jsonl", [
+                row(f"shared-{ts}" if ts in shared else f"{name}-{ts}", ts, name) for ts in (*before, *shared, *after)])
+        found = {key: d["sc"] for key, d in self.run_build()["days"].items() if d["sc"] and key > "2026-01-30"}
+        Path(self.build.CACHE).unlink()
+        return found
+
+    def test_a_forked_session_counts_on_the_day_it_went_its_own_way(self):
+        for names in (("a", "b"), ("b", "a")):  # whichever transcript is read first
+            with self.subTest(names=names):
+                went_on = ((), ("2026-02-04T12:00:00Z", "2026-02-05T12:00:00Z"))
+                # The parent ended at the fork; has rows the fork didn't copy, and went on later; began earlier.
+                self.assertEqual(self.forked(((), ()), went_on, names), {"2026-02-01": 1, "2026-02-04": 1})
+                self.assertEqual(self.forked(((), ("2026-02-03T12:00:00Z", "2026-02-06T12:00:00Z")), went_on, names),
+                                 {"2026-02-01": 1, "2026-02-04": 1})
+                self.assertEqual(self.forked((("2026-01-31T18:00:00Z", "2026-02-01T06:00:00Z"), ("2026-02-06T12:00:00Z",)),
+                                             went_on, names), {"2026-01-31": 1, "2026-02-04": 1})
+
+    def test_a_fork_of_a_fork_counts_from_its_own_first_row(self):
+        self.fixture.clear_transcripts()
+        rows = [("one", 1), ("two", 2), ("three", 4), ("four", 6)]
+        def write(name, copied, own):
+            self.fixture.write_transcript(f"fork/{name}.jsonl", [
+                row(uuid, f"2026-02-0{day}T12:00:00Z", name) for uuid, day in rows[:copied]] + [
+                row(f"{name}-own", f"2026-02-0{own}T13:00:00Z", name)])
+        write("a", 2, 2)
+        write("b", 3, 4)  # forked from a, and went on on the 4th
+        write("c", 4, 6)  # forked from b, after b's own rows
+        days = {key: d["sc"] for key, d in self.run_build()["days"].items() if d["sc"] and key > "2026-01-31"}
+        self.assertEqual(days, {"2026-02-01": 1, "2026-02-04": 1, "2026-02-06": 1})
+
     def test_session_spans_merge_across_files_and_projects(self):
         self.only([row("a", "2026-01-03T01:00:00Z", "shared")], "alpha/a.jsonl")
         self.fixture.write_transcript("beta/b.jsonl", [row("b", "2026-01-03T04:00:00Z", "shared")])
@@ -1069,6 +1104,47 @@ class AntigravityTests(BuildCase):
         self.write(self.conversation() + [self.ask(4, "2026-12-05T17:00:00Z")], "two")
         self.assertEqual({key: d["sc"] for key, d in self.built()["days"].items()}, {"2026-12-02": 1, "2026-12-05": 1})
 
+    def test_the_order_of_the_folders_does_not_move_a_fork_or_join_its_tasks(self):
+        # Two tasks of a minute each, both copied by a fork that goes on two days later.
+        parent = [self.ask(0, "2026-12-03T17:00:00Z"), self.call(1, "2026-12-03T17:01:00Z", (10, 5, 0), content="x"),
+                  self.ask(2, "2026-12-03T17:09:30Z"), self.call(3, "2026-12-03T17:10:30Z", (11, 5, 0), content="x")]
+        for name in ("another", "two"):
+            for tail in ([], [self.ask(4, "2026-12-03T17:20:00Z")]):  # the parent ends at the fork, or a little before
+                with self.subTest(name=name, tail=len(tail)):
+                    self.write(parent + tail)
+                    path = self.write(parent + [self.ask(4, "2026-12-05T17:00:00Z"),
+                                                self.call(5, "2026-12-05T17:02:00Z", (12, 5, 0))], name)
+                    found = self.built()
+                    self.assertEqual(found["tasks"], {"2026-12-03": 60, "2026-12-05": 120})
+                    self.assertEqual({key: d["sc"] for key, d in found["days"].items()}, {"2026-12-03": 1, "2026-12-05": 1})
+                    path.unlink()
+                    Path(self.build.CACHE).unlink()
+
+    def test_a_copy_of_only_the_end_of_a_conversation_takes_nothing_from_it(self):
+        self.write(self.conversation())
+        first = self.built()["models"]
+        for name in ("another", "two"):
+            path = self.write(self.conversation()[2:], name)
+            self.assertEqual(self.built()["models"], first)
+            path.unlink()
+            Path(self.build.CACHE).unlink()
+
+    def test_a_fork_that_only_answers_is_a_session_of_the_day_it_answered(self):
+        asked = self.conversation() + [self.ask(4, "2026-12-03T02:00:00Z")]
+        self.write(asked)
+        self.write(asked + [self.call(5, "2026-12-05T17:00:00Z", (1, 1, 1))], "another")
+        self.assertEqual({key: d["sc"] for key, d in self.built()["days"].items()}, {"2026-12-02": 1, "2026-12-05": 1})
+
+    def test_an_entry_cached_without_step_times_still_counts_when_its_log_is_gone(self):
+        path = self.write(self.conversation())
+        first = self.built()
+        cache = self.cache()
+        for entry in cache["antigravity"].values():
+            del entry["x"]
+        Path(self.build.CACHE).write_text(json.dumps(cache), encoding="utf-8")
+        path.unlink()
+        self.assertEqual(self.built(), first)
+
     def test_a_subagent_adds_tokens_but_is_not_a_session(self):
         self.write([{"step_index": 0, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "created_at": "2026-12-03T01:00:00Z"},
                     self.ask(1, "2026-12-03T01:00:01Z", source="SYSTEM"),
@@ -1076,6 +1152,8 @@ class AntigravityTests(BuildCase):
         found = self.built()
         self.assertEqual((found["totals"], found["tasks"]), ({"sessions": 0, "messages": 0}, {}))
         self.assertEqual(found["models"], {"gemini-4-hydrogen": [7, 8, 0, 9]})
+        self.write([self.call(2, "2026-12-03T01:30:00Z", (7, 8, 9), content="SECRET report")])
+        self.assertEqual(self.built()["totals"], {"sessions": 0, "messages": 1})  # its text replies do count
 
     def test_a_half_written_last_line_waits_and_is_then_counted_once(self):
         rows = self.conversation()
