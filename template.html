@@ -255,7 +255,7 @@ const OTHERS = Object.entries(ALL.devices || {}).filter(([id, d]) => id !== HERE
 // A tool with no history on this computer doesn't appear at all, unless another computer has some.
 const LOCAL = ALL.claude || !ALL.codex && !ALL.antigravity && !OTHERS.length ? Object.assign({}, ALL, { partialBefore: ALL.pricing && ALL.pricing.partialBefore }) : null;
 const SOURCES = { claude: LOCAL || (OTHERS.length ? {} : null), codex: ALL.codex, antigravity: ALL.antigravity };
-const TOOL = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity CLI" };
+const TOOL = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 
 const BOOKS = [
   [{ en: "The Little Prince", zh: "小王子" }, 22000],

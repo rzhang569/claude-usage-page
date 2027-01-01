@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/rzhang569/claude-usage-page/actions/workflows/test.yml/badge.svg)](https://github.com/rzhang569/claude-usage-page/actions/workflows/test.yml)
 
-The Claude desktop app used to show a usage card on the Code tab's new-session screen: sessions, messages, tokens, a day heatmap and a per-model breakdown. It was removed in Desktop v2.42304.0 (October 2026; see [anthropics/claude-code#102264](https://github.com/anthropics/claude-code/issues/102264)). This brings the card back as a small local web page, kept up to date in the background, with a `/my-usage` command in Claude Code to open it. It can show your local Codex and Google Antigravity CLI usage the same way.
+The Claude desktop app used to show a usage card on the Code tab's new-session screen: sessions, messages, tokens, a day heatmap and a per-model breakdown. It was removed in Desktop v2.42304.0 (October 2026; see [anthropics/claude-code#102264](https://github.com/anthropics/claude-code/issues/102264)). This brings the card back as a small local web page, kept up to date in the background, with a `/my-usage` command in Claude Code to open it. It can show your local Codex and Google Antigravity usage the same way.
 
 **[Try the live demo](https://rzhang569.github.io/claude-usage-page/)** (made-up data). Works on macOS and Windows.
 
@@ -11,6 +11,7 @@ Unofficial; not affiliated with Anthropic, OpenAI or Google.
 ![Overview tab, demo data](docs/overview.png)
 ![Models tab, demo data](docs/models.png)
 ![Profile style, demo data](docs/profile.png)
+![Antigravity, demo data](docs/antigravity.png)
 
 *Screenshots use made-up data.*
 
@@ -61,16 +62,17 @@ The page shows only the tools with history on this computer, so with just one of
 - Known limits, each needing an unusual mix of Codex history: a fork whose file Codex had already compressed when this page first looked is known only from Codex's database, whose total for it includes what it inherited, so that part counts twice; an edited thread whose replayed rows carry no ids (older Codex formats) can count those rows twice; while an edited thread's original file is still readable, usage in its replacement after Codex compressed that is missed; and a parent cached by an earlier version only as a header, or a file that grew on an earlier version after this one cached it and is gone now, can lose some messages or a copy's prices.
 - Threads whose session files Codex has compressed, or that have no token rows, come from Codex's state database, as does what a thread used after the last build before its file was compressed. They only have a total, so it is shared over the active days in the thread's life and its input / output / cache split is estimated (marked with ≈). While a thread's file is readable, the file is what counts.
 
-### Antigravity CLI
+### Antigravity
 
 Google's Antigravity CLI (`agy`) shows how much quota is left, but keeps no usage statistics. With its history on this computer, the switch at the top shows it in the same views.
 
+- The page calls it Antigravity, but only the command-line tool (`agy`) is counted: not the desktop app or IDE, and not Gemini on the web or in AI Studio.
 - Counts come from each conversation's log, `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`. Only token counts, model names and timestamps are kept, never what was said, and nothing else in `~/.gemini` is opened. `transcript_full.jsonl` beside it repeats the same counts, so it is left out. Conversations deleted later still count, from the parse cache.
 - **Input** leaves out cached tokens, which have their own column. **Output** includes thinking, as Google bills it. Cache writes aren't in the logs, so they show as "—". A canceled reply counts what it had used.
 - Reasoning effort is dropped from the model's name: `gemini-4-hydrogen-high` and `-low` are both Gemini 4 Hydrogen.
 - **Messages** are the ones you sent plus the replies with text; steps that only call tools aren't. A subagent's tokens count, but it isn't a session. **Longest task** is measured like Claude Code's, and days follow your local time.
 - A forked conversation should count only what came after the fork: rows it shares with its parent count once. This was tested with made-up logs, not a real fork.
-- Not counted: the Antigravity desktop app and IDE (only the CLI's logs were checked), other computers, and model calls the log doesn't show, such as ones that failed.
+- Not counted either: other computers, and model calls the log doesn't show, such as ones that failed.
 
 ### API cost estimate
 
