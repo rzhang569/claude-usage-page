@@ -42,7 +42,7 @@ The page reads everything locally and sends nothing anywhere. (The optional side
 
 - Tokens come from the transcripts in `~/.claude/projects/`, counting each API response once.
 - History older than the transcripts comes from `~/.claude/stats-cache.json`, the file behind `claude /stats`. It keeps totals for days whose transcripts Claude Code has since cleaned up, so long-time users don't lose their early months. Where transcripts survive for a day and model, they count instead: that file counts some responses more than once (about twice as many tokens on most days we checked), while Claude Code's own cost tracking matches one count per response. The catch: if Claude Code deleted some of a day's transcripts before this page first read them, the ones left stand for that whole day and model, so that day can read low.
-- Messages and sessions up to the day that file was last written come from it; later ones from the transcripts.
+- Messages and sessions up to the day that file was last written come from it; later ones from the transcripts. A forked session counts on the day it went its own way, not on the day of the history it copied.
 - A parse cache keeps what it has seen, so transcripts deleted later by Claude Code's cleanup still count.
 
 Token totals for older days can therefore be lower than `claude /stats`. Two more differences: `stats-cache.json` splits days in UTC, so those older days change at UTC midnight while newer days use your local time; and days known only from its totals have no input / output / cache split, so theirs is estimated from each model's overall mix (marked with ≈).
@@ -68,10 +68,11 @@ Google's Antigravity CLI (`agy`) shows how much quota is left, but keeps no usag
 
 - The page calls it Antigravity, but only the command-line tool (`agy`) is counted: not the desktop app or IDE, and not Gemini on the web or in AI Studio.
 - Counts come from each conversation's log, `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`. Only token counts, model names and timestamps are kept, never what was said, and nothing else in `~/.gemini` is opened. `transcript_full.jsonl` beside it repeats the same counts, so it is left out. Conversations deleted later still count, from the parse cache.
-- **Input** leaves out cached tokens, which have their own column. **Output** includes thinking, as Google bills it. Cache writes aren't in the logs, so they show as "—". A canceled reply counts what it had used.
+- **Input** leaves out cached tokens, which have their own column. **Output** includes thinking, as Google bills it. Cache writes aren't in the logs: Overview leaves them out, and the Models table shows "—". A canceled reply counts what it had used.
 - Reasoning effort is dropped from the model's name: `gemini-4-hydrogen-high` and `-low` are both Gemini 4 Hydrogen.
-- **Messages** are the ones you sent plus the replies with text; steps that only call tools aren't. A subagent's tokens count, but it isn't a session. **Longest task** is measured like Claude Code's, and days follow your local time.
-- A forked conversation should count only what came after the fork: rows it shares with its parent count once. This was tested with made-up logs, not a real fork.
+- **Messages** are the ones you sent plus the replies with text; steps that only call tools aren't. A subagent's tokens and its replies with text count, but it isn't a session. Days follow your local time.
+- **Longest task** runs from a message you send to the start of the last step, because the logs record when a step starts, not when it ends. The time the last reply took is missing, so it reads a little short. A gap over 30 minutes ends a task here too.
+- A forked conversation should count only what came after the fork: rows it shares with its parent count once, and the fork is a session of the day it went on. This was tested with made-up logs, not a real fork.
 - Not counted either: other computers, and model calls the log doesn't show, such as ones that failed.
 
 ### API cost estimate

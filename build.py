@@ -155,6 +155,39 @@ def longest_tasks(entries):
     return longest
 
 
+def parents_first(histories):
+    """Conversations, each {row: time}, with one that was forked before its forks. A fork copies its
+    parent's rows, so it starts no earlier. Starting together, the parent is the one with no rows of its
+    own (it ended at the fork), else the one whose own begin first: it has some from just before the fork."""
+    holders = {}
+    for rows in histories.values():
+        for row in rows:
+            holders[row] = holders.get(row, 0) + 1
+
+    def rank(name):
+        rows = histories[name]
+        return min(rows.values(), default=0), min((t for row, t in rows.items() if holders[row] == 1), default=0), name
+    return sorted(histories, key=rank)
+
+
+def session_starts(entries, spans):
+    """When each Claude Code session began: its first row, or for a forked one, whose transcript opens
+    with its parent's rows, the first row after them."""
+    histories = {}
+    for entry in entries:
+        for uuid, (t, session, side) in entry["w"].items():
+            if not side and session in spans:
+                histories.setdefault(session, {})[uuid] = t
+    starts, seen = {session: lo for session, (lo, hi) in spans.items()}, set()
+    for session in parents_first(histories):
+        rows = histories[session]
+        fresh = min((t for uuid, t in rows.items() if uuid not in seen), default=None)
+        if fresh is not None and fresh > min(rows.values()):
+            starts[session] = fresh
+        seen.update(rows)
+    return starts
+
+
 def parse(path, held=None):
     """replies: one per API response; rows: user/assistant rows by uuid; spans: session first/last;
     tasks: see track_task, where a task starts at a prompt.
@@ -683,8 +716,10 @@ def codex_data(cache, prices=None):
 def parse_antigravity(path, held=None):
     """One Antigravity CLI conversation log. u: its model calls, [time, model, [input, output, cache
     write, cache read]]; q: times of the user's messages; a: times of replies with text; x: times of
-    everything the model did, tool results included, which time the tasks. Each is keyed by step and time, so a row written again counts once, and so does one a forked conversation copied
-    (see antigravity_data). Read incrementally like parse; a last line still being written waits.
+    everything the model did, tool results included, which time the tasks. Each is keyed by step and time,
+    so a row written again counts once, and so does one a forked conversation copied (see
+    antigravity_data). Times are when a step began: when it ended isn't recorded. Read incrementally
+    like parse; a last line still being written waits.
 
     input_tokens leaves out cached tokens, and output_tokens includes thinking, which Google bills as
     output. Cache writes aren't recorded. transcript_full.jsonl, beside this file, repeats the same counts."""
@@ -742,8 +777,12 @@ def antigravity_data(cache, prices=None):
     def day(key):
         return days.setdefault(key, {"m": 0, "tm": {}, "sp": [0, 0, 0, 0], "sc": 0})
 
+    # Everything the model did. Entries cached before x was kept, of logs gone since, still have its replies.
+    ran = {path: entry.get("x") or {**entry["a"], **{key: call[0] for key, call in entry["u"].items()}}
+           for path, entry in files.items()}
     seen, said = set(), set()
-    for path, entry in sorted(files.items()):
+    for path in parents_first({path: {**entry["q"], **ran[path]} for path, entry in files.items()}):
+        entry = files[path]
         # A forked conversation's log can open with its parent's rows: what it holds up to the last
         # call another conversation already counted is that copy.
         calls = {(key, model, *counts): t for key, (t, model, counts) in entry["u"].items()}
@@ -761,19 +800,19 @@ def antigravity_data(cache, prices=None):
             models[model] = add(models.get(model, [0, 0, 0, 0]), counts)
             if prices:
                 add_cost(d, model, *antigravity_cost(prices, model, counts, key), sum(counts))
-        asked, answered = ([t for key, t in entry[name].items() if not (copied and key in said)]
-                           for name in ("q", "a"))
-        said.update(entry["q"], entry["a"])
+        asked, answered, steps = ([t for key, t in rows.items() if not (copied and key in said)]
+                                  for rows in (entry["q"], entry["a"], ran[path]))
+        said.update(entry["q"], entry["a"], ran[path])
         for t in asked + answered:
             key = local_day(t)
             day(key)["m"] += 1
             totals["messages"] += 1
             hours.setdefault(key, [0] * 24)[dt.datetime.fromtimestamp(t).hour] += 1
         if entry["q"]:  # a subagent's log has no message from the user
-            day(local_day(min(asked or entry["q"].values())))["sc"] += 1
+            day(local_day(min(asked + steps if copied and asked + steps else entry["q"].values())))["sc"] += 1
             totals["sessions"] += 1
-            steps = [(t, True) for t in asked] + [(t, False) for t in entry["x"].values()]
-            for t, starts in sorted(steps, key=lambda step: (step[0], not step[1])):
+            timed = [(t, True) for t in asked] + [(t, False) for t in steps]
+            for t, starts in sorted(timed, key=lambda step: (step[0], not step[1])):
                 track_task(tasks, path, t, starts)
     if not days:
         return None
@@ -1059,9 +1098,9 @@ def main():
         if t >= cutoff:
             day(local_day(t))["m"] += 1
             totals["messages"] += 1
-    for sid, (lo, hi) in spans.items():
-        if lo >= cutoff:
-            day(local_day(lo))["sc"] += 1
+    for start in session_starts(files.values(), spans).values():
+        if start >= cutoff:
+            day(local_day(start))["sc"] += 1
             totals["sessions"] += 1
 
     # Cost at API list prices, each response once, on the day the page counts it. Usage known
