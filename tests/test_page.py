@@ -591,7 +591,7 @@ class PageTests(unittest.TestCase):
 
     def test_a_computer_with_only_antigravity_shows_only_it(self):
         result = self.page(data(claude=False, antigravity=ANTIGRAVITY), search="?source=claude")
-        self.assertEqual(result["elements"]["title"]["text"], "Antigravity CLI usage")
+        self.assertEqual(result["elements"]["title"]["text"], "Antigravity usage")
         self.assertTrue(result["elements"]["sources"]["hidden"])
 
     def test_antigravity_view_names_its_models_and_says_writes_are_not_recorded(self):
