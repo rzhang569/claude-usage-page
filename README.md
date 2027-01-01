@@ -71,7 +71,6 @@ Google's Antigravity CLI (`agy`) shows how much quota is left, but keeps no usag
 - **Messages** are the ones you sent plus the replies with text; steps that only call tools aren't. A subagent's tokens count, but it isn't a session. **Longest task** is measured like Claude Code's, and days follow your local time.
 - A forked conversation should count only what came after the fork: rows it shares with its parent count once. This was tested with made-up logs, not a real fork.
 - Not counted: the Antigravity desktop app and IDE (only the CLI's logs were checked), other computers, and model calls the log doesn't show, such as ones that failed.
-- Set `ANTIGRAVITY_CLI_HOME` if your data isn't in `~/.gemini/antigravity-cli`. It is this page's own setting, not one of Antigravity's.
 
 ### API cost estimate
 
