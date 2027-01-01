@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs" / "index.html"
 MIX = {"claude-opus-5-5": 0.7, "claude-sonnet-5-5": 0.25, "claude-haiku-5-5": 0.05}
 CODEX_MIX = {"gpt-6.1-sol": 0.75, "gpt-6.1-terra": 0.25}
+AGY_MIX = {"gemini-4-hydrogen": 0.8, "gemini-4-neon": 0.2}
 SPLIT = (0.0003, 0.004, 0.04, 0.9557)  # input, output, cache write, cache read
+AGY_SPLIT = (0.06, 0.02, 0, 0.92)  # Antigravity's logs count no cache writes
 PRICES = json.loads((ROOT / "pricing.json").read_text(encoding="utf-8"))
 
 
@@ -20,11 +22,14 @@ def demo_cost(name, parts):
     if name.startswith("claude-"):
         r = PRICES["claude"]["models"][name]
         return round((i * r[0] + o * r[1] + cw * r[3] + cr * r[4]) / 1e6, 4)
+    if name.startswith("gemini-"):
+        r = PRICES["google"]["models"][name]
+        return round((i * r[0] + o * r[1] + cr * r[2]) / 1e6, 4)
     r = PRICES["openai"]["models"][name]["short"]
     return round((i * r[0] + o * r[1] + cw * r[2] + cr * r[3]) / 1e6, 4)
 
 
-def demo_tool(today, seed, mix, activity, volume):
+def demo_tool(today, seed, mix, activity, volume, shares=SPLIT):
     rng = random.Random(seed)
     days, hours, tasks = {}, {}, {}
     models = {name: [0, 0, 0, 0] for name in mix}
@@ -38,7 +43,7 @@ def demo_tool(today, seed, mix, activity, volume):
         by_model, split, cost, own = {}, [0, 0, 0, 0], {}, {}
         for name, share in mix.items():
             value = int(tokens * share * rng.uniform(0.6, 1.4))
-            parts = [int(value * part) for part in SPLIT]
+            parts = [int(value * part) for part in shares]
             by_model[name], own[name] = sum(parts), parts
             cost[name] = demo_cost(name, parts)
             for i, part in enumerate(parts):
@@ -57,7 +62,8 @@ def demo_tool(today, seed, mix, activity, volume):
 
 
 def demo_data(today):
-    pricing = {"reviewed": PRICES["reviewed"], "claude": PRICES["claude"]["source"], "openai": PRICES["openai"]["source"]}
+    pricing = {"reviewed": PRICES["reviewed"], "claude": PRICES["claude"]["source"], "openai": PRICES["openai"]["source"],
+               "google": PRICES["google"]["source"], "googleReviewed": PRICES["google"]["reviewed"]}
     # A second computer, so the demo shows the computer dropdown: last opened late yesterday.
     before = today - dt.timedelta(days=1)
     other = {"name": "Desktop", "platform": "win32", "generatedAt": f"{before.isoformat()}T23:40:00",
@@ -65,6 +71,7 @@ def demo_data(today):
     return {"generatedAt": f"{today.isoformat()}T21:30:00", "user": "demo", "claude": True, "pricing": pricing,
             **demo_tool(today, 7, MIX, 0.85, 1),
             "codex": demo_tool(today, 11, CODEX_MIX, 0.6, 0.4),
+            "antigravity": demo_tool(today, 17, AGY_MIX, 0.45, 0.1, AGY_SPLIT),
             "device": {"id": "demo-laptop", "name": "Laptop", "platform": "darwin"}, "devices": {"demo-desktop": other}}
 
 
