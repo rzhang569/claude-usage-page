@@ -39,6 +39,16 @@ CODEX = {
 }
 
 
+ANTIGRAVITY = {
+    "today": "2026-01-02",
+    "days": {"2026-01-02": {"m": 2, "tm": {"gemini-4-hydrogen": 1000, "gemini-helium": 10}, "sp": [100, 210, 0, 700], "sc": 1,
+                            "ms": {"gemini-4-hydrogen": [100, 200, 0, 700], "gemini-helium": [0, 10, 0, 0]},
+                            "c": {"gemini-4-hydrogen": 4.2}, "ct": 1010}},
+    "hours": {}, "models": {"gemini-4-hydrogen": [100, 200, 0, 700], "gemini-helium": [0, 10, 0, 0]},
+    "totals": {"sessions": 1, "messages": 2}, "tasks": {}, "estimated": False,
+}
+
+
 @unittest.skipUnless(shutil.which("node"), "needs Node to run the page's script")
 class PageTests(unittest.TestCase):
     def page(self, payload=None, language="en-US", storage=None, search="", clicks=(), system_dark=False):
@@ -410,7 +420,7 @@ class PageTests(unittest.TestCase):
         for text, stack in found:
             if any(shown.get(a.get("id"), {}).get("hidden") for a in stack if a.get("id")):
                 continue  # inside something this view hides
-            if re.fullmatch(r"Claude Code|Codex", text):
+            if re.fullmatch(r"Claude Code|Codex|Antigravity", text):
                 continue  # product names
             el = shown.get(key(stack[-1]))
             self.assertIsNotNone(el, f"{text!r} is never rewritten for Chinese ({style})")
@@ -566,6 +576,60 @@ class PageTests(unittest.TestCase):
     def test_a_saved_codex_choice_falls_back_when_codex_is_gone(self):
         result = self.page(storage={"cu.source": "codex"})
         self.assertEqual(result["elements"]["title"]["text"], "Claude Code usage")
+
+    def hidden(self, result):
+        return {k: result["elements"][f"selector:[data-source={k}]"]["hidden"] for k in ("claude", "codex", "antigravity")}
+
+    def test_the_switch_offers_only_the_tools_with_history(self):
+        both = self.page(data(codex=CODEX))
+        self.assertEqual(self.hidden(both), {"claude": False, "codex": False, "antigravity": True})
+        every = self.page(data(codex=CODEX, antigravity=ANTIGRAVITY))
+        self.assertEqual(self.hidden(every), {"claude": False, "codex": False, "antigravity": False})
+        two = self.page(data(antigravity=ANTIGRAVITY))
+        self.assertFalse(two["elements"]["sources"]["hidden"])
+        self.assertEqual(self.hidden(two), {"claude": False, "codex": True, "antigravity": False})
+
+    def test_a_computer_with_only_antigravity_shows_only_it(self):
+        result = self.page(data(claude=False, antigravity=ANTIGRAVITY), search="?source=claude")
+        self.assertEqual(result["elements"]["title"]["text"], "Antigravity CLI usage")
+        self.assertTrue(result["elements"]["sources"]["hidden"])
+
+    def test_antigravity_view_names_its_models_and_says_writes_are_not_recorded(self):
+        store = {"cu.source": "antigravity"}
+        pricing = {"reviewed": "2026-11-20", "googleReviewed": "2027-01-01", "google": "z"}
+        result = self.page(data(antigravity=ANTIGRAVITY, pricing=pricing), storage=store)
+        self.assertEqual(self.tiles(result)["Favorite model"], "Gemini 4 Hydrogen")
+        self.assertEqual(result["elements"]["split"]["text"], "Input 100 · Output 210 · Cache read 700")
+        self.assertIn("at Gemini API list prices", result["elements"]["costline"]["html"])
+        self.assertIn("reviewed Jan 1, 2027", result["elements"]["costline"]["dataset"]["tip"])
+        self.assertNotIn("cache writes", result["elements"]["costline"]["dataset"]["tip"])
+        table = self.page(data(antigravity=ANTIGRAVITY, pricing=pricing), storage={**store, "cu.tab": "models"})["elements"]["mtable"]["html"]
+        self.assertIn("Gemini Helium", table)
+        self.assertIn("<td>100</td><td>200</td><td>—</td><td>700</td><td>$4.20</td>", table)
+        # The other tools still show theirs.
+        self.assertIn("Cache write", self.page(data(antigravity=ANTIGRAVITY))["elements"]["split"]["text"])
+
+    def test_antigravity_says_when_cache_writes_start_to_cost_more(self):
+        late = {**ANTIGRAVITY, "today": "2027-01-12", "days": {"2027-01-12": ANTIGRAVITY["days"]["2026-01-02"]}}
+        for language, words in (("en-US", "cache writes cost 1.25×"), ("zh-CN", "缓存写入按输入价的 1.25 倍")):
+            result = self.page(data(antigravity=late, pricing={"reviewed": "2026-11-20"}), language=language,
+                               storage={"cu.source": "antigravity"})
+            self.assertIn(words, result["elements"]["costline"]["dataset"]["tip"])
+
+    def test_antigravity_has_its_own_classic_look_and_the_shared_profile(self):
+        both, store = data(antigravity=ANTIGRAVITY), {"cu.source": "antigravity", "cu.theme": "blue"}
+        light = self.page(both, storage={**store, "cu.tab": "models"})
+        self.assertEqual(light["classes"], ["agy"])
+        self.assertTrue(light["elements"]["themes"]["hidden"])
+        self.assertIn("#3186ff", light["elements"]["mtable"]["html"])
+        dark = self.page(both, storage={**store, "cu.tab": "models"}, system_dark=True)
+        self.assertEqual(sorted(dark["classes"]), ["agy", "dark"])
+        self.assertIn("#5ca1ff", dark["elements"]["mtable"]["html"])
+        self.assertEqual(self.page(both, storage={**store, "cu.style": "profile"})["classes"], ["profile", "light"])
+        # Going back to Claude Code brings its own theme back.
+        back = self.page(both, storage=store, clicks=[("sources", {"source": "claude"})])
+        self.assertEqual(back["classes"], ["blue"])
+        self.assertFalse(back["elements"]["themes"]["hidden"])
 
     def test_codex_view_uses_its_own_data_and_today(self):
         result = self.page(data(codex=CODEX), clicks=[("sources", {"source": "codex"})])

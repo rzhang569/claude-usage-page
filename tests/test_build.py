@@ -315,7 +315,7 @@ class AggregationTests(BuildCase):
         payload = html[len(before):-len(after)]
         self.assertEqual(json.loads(payload)["user"], getpass.getuser())
         self.assertEqual(set(json.loads(payload)),
-                         {"generatedAt", "today", "user", "days", "hours", "models", "totals", "tasks", "codex", "claude", "pricing",
+                         {"generatedAt", "today", "user", "days", "hours", "models", "totals", "tasks", "codex", "antigravity", "claude", "pricing",
                           "estimated", "device", "devices"})
 
     def test_command_line_build_uses_config_override_and_script_relative_output(self):
@@ -971,6 +971,185 @@ class CodexTests(BuildCase):
         first = self.run_build()["codex"]
         path.unlink()
         self.assertEqual(self.run_build()["codex"], first)
+
+
+class AntigravityTests(BuildCase):
+    def ask(self, step, ts, source="USER_EXPLICIT"):
+        return {"step_index": step, "source": source, "type": "USER_INPUT", "status": "DONE", "created_at": ts, "content": "SECRET ask"}
+
+    def call(self, step, ts, counts, model="gemini-4-hydrogen-high", **extra):
+        return {"step_index": step, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": ts, "model": model,
+                **dict(zip(("input_tokens", "output_tokens", "cache_read_tokens"), counts)), "thinking": "SECRET thought", **extra}
+
+    def conversation(self):
+        return [
+            self.ask(0, "2026-12-03T01:00:00Z"),
+            self.call(1, "2026-12-03T01:01:00Z", (1000, 200, 0), tool_calls=[{"name": "SECRET"}]),
+            {"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE", "created_at": "2026-12-03T01:02:00Z",
+             "content": "SECRET output_tokens PLANNER_RESPONSE", "output_tokens": 999},
+            self.call(3, "2026-12-03T01:10:00Z", (300, 50, 900), content="SECRET answer"),
+        ]
+
+    def write(self, rows, name="one", log="transcript.jsonl", end="\n"):
+        path = self.fixture.antigravity / "brain" / name / ".system_generated" / "logs" / log
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(json.dumps(item) for item in rows) + end, encoding="utf-8")
+        return path
+
+    def built(self):
+        return self.run_build()["antigravity"]
+
+    def test_no_antigravity_folder_changes_nothing(self):
+        data = self.run_build()
+        self.assertIsNone(data["antigravity"])
+        self.assertNotIn("antigravity", self.cache())
+        self.fixture.antigravity.mkdir()
+        self.assertIsNone(self.built())
+
+    def test_counts_prompts_visible_replies_tokens_and_the_longest_task(self):
+        self.write(self.conversation())
+        found = self.built()
+        # 01:00Z is still the evening of Dec 2 on this computer (UTC-5).
+        self.assertEqual(counts_only(found["days"]), {"2026-12-02": {
+            "m": 2, "tm": {"gemini-4-hydrogen": 2450}, "sp": [1300, 250, 0, 900], "sc": 1}})
+        self.assertEqual(found["days"]["2026-12-02"]["ms"], {"gemini-4-hydrogen": [1300, 250, 0, 900]})
+        self.assertEqual(found["models"], {"gemini-4-hydrogen": [1300, 250, 0, 900]})
+        self.assertEqual(found["totals"], {"sessions": 1, "messages": 2})
+        self.assertEqual(found["tasks"], {"2026-12-02": 600})
+        self.assertEqual(found["hours"]["2026-12-02"][20], 2)
+
+    def test_the_full_log_beside_it_is_not_counted_again(self):
+        self.write(self.conversation())
+        first = self.built()
+        self.write(self.conversation(), log="transcript_full.jsonl")
+        self.assertEqual(self.built(), first)
+
+    def test_a_forked_conversation_counts_only_what_came_after_the_copy(self):
+        self.write(self.conversation())
+        later = [self.ask(4, "2026-12-03T02:00:00Z"), self.call(5, "2026-12-03T02:01:00Z", (10, 5, 1200), content="x")]
+        for name in ("another", "two"):  # whichever of the two logs is read first
+            with self.subTest(name=name):
+                path = self.write(self.conversation() + later, name)
+                found = self.built()
+                self.assertEqual(found["models"], {"gemini-4-hydrogen": [1310, 255, 0, 2100]})
+                self.assertEqual(found["totals"]["messages"], 4)
+                path.unlink()
+                Path(self.build.CACHE).unlink()
+
+    def test_calls_that_only_look_alike_both_count(self):
+        # Two conversations started in the same second, and one step written twice after a rewind.
+        self.write(self.conversation())
+        self.write([self.ask(0, "2026-12-03T01:00:00Z"), self.call(1, "2026-12-03T01:01:00Z", (1000, 201, 0)),
+                    self.call(1, "2026-12-03T01:05:00Z", (1000, 201, 0))], "two")
+        found = self.built()
+        self.assertEqual(found["models"]["gemini-4-hydrogen"], [3300, 652, 0, 900])
+        self.assertEqual(found["totals"]["sessions"], 2)
+
+    def test_a_subagent_adds_tokens_but_is_not_a_session(self):
+        self.write([{"step_index": 0, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "created_at": "2026-12-03T01:00:00Z"},
+                    self.ask(1, "2026-12-03T01:00:01Z", source="SYSTEM"),
+                    self.call(2, "2026-12-03T01:30:00Z", (7, 8, 9))])
+        found = self.built()
+        self.assertEqual((found["totals"], found["tasks"]), ({"sessions": 0, "messages": 0}, {}))
+        self.assertEqual(found["models"], {"gemini-4-hydrogen": [7, 8, 0, 9]})
+
+    def test_a_half_written_last_line_waits_and_is_then_counted_once(self):
+        rows = self.conversation()
+        path = self.write(rows)
+        whole = path.read_bytes()
+        cut = whole.rindex(b'"step_index": 3') + 200
+        path.write_bytes(whole[:cut])
+        self.assertEqual(self.built()["models"], {"gemini-4-hydrogen": [1000, 200, 0, 0]})
+        path.write_bytes(whole[:-1])  # complete, but its newline isn't there yet
+        self.assertEqual(self.built()["models"], {"gemini-4-hydrogen": [1000, 200, 0, 0]})
+        path.write_bytes(whole)
+        self.assertEqual(self.built()["models"], {"gemini-4-hydrogen": [1300, 250, 0, 900]})
+
+    def test_a_grown_log_is_read_from_where_it_stopped_and_a_rewritten_one_from_the_start(self):
+        path = self.write(self.conversation())
+        self.built()
+        offsets = []
+        real = self.build.resume_point
+        with mock.patch.object(self.build, "resume_point", side_effect=lambda f, held: offsets.append(real(f, held)) or offsets[-1]):
+            size = path.stat().st_size
+            self.write(self.conversation() + [self.call(4, "2026-12-03T01:11:00Z", (1, 1, 1))])
+            self.assertEqual(self.built()["models"], {"gemini-4-hydrogen": [1301, 251, 0, 901]})
+            rows = [self.ask(0, "2026-12-04T01:00:00Z")] + [self.call(n, f"2026-12-04T01:{n:02}:00Z", (2, 2, 2)) for n in range(1, 9)]
+            self.write(rows)
+            self.assertEqual(self.built()["models"], {"gemini-4-hydrogen": [16, 16, 0, 16]})
+        self.assertEqual(offsets, [size, 0])
+
+    def test_broken_rows_are_skipped(self):
+        path = self.write(self.conversation())
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write('{"type": "PLANNER_RESPONSE", "created_at": broken\n["PLANNER_RESPONSE"]\n'
+                         '{"type": "PLANNER_RESPONSE", "output_tokens": 5}\n'
+                         '{"type": "PLANNER_RESPONSE", "created_at": "2026-12-03T01:10:00Z", "output_tokens": {}, "input_tokens": []}\n'
+                         '{"type": "PLANNER_RESPONSE", "created_at": "2026-12-03T01:10:00Z", "output_tokens": {"a": 1}}\n')
+        self.assertEqual(self.built()["models"], {"gemini-4-hydrogen": [1300, 250, 0, 900]})
+
+    def test_deleted_conversations_stay_counted_and_a_removed_folder_hides_them(self):
+        path = self.write(self.conversation())
+        first = self.built()
+        path.unlink()
+        self.assertEqual(self.built(), first)
+        self.fixture.antigravity.rename(self.fixture.root / "away")
+        self.assertIsNone(self.built())
+        (self.fixture.root / "away").rename(self.fixture.antigravity)
+        self.assertEqual(self.built(), first)
+
+    def test_no_conversation_text_is_kept_and_nothing_else_is_opened(self):
+        self.write(self.conversation())
+        login = self.fixture.antigravity / "antigravity-oauth-token"
+        login.write_text("SECRET token", encoding="utf-8")
+        opened = []
+        real = open
+        with mock.patch("builtins.open", side_effect=lambda path, *a, **k: opened.append(str(path)) or real(path, *a, **k)):
+            self.run_build()
+        mine = [path for path in opened if str(self.fixture.antigravity) in path]
+        self.assertEqual({Path(path).name for path in mine}, {"transcript.jsonl"})
+        for path in (self.build.CACHE, self.build.OUT, self.build.SNAPSHOT):
+            self.assertNotIn("SECRET", Path(path).read_text(encoding="utf-8"))
+
+    def test_trouble_with_antigravity_leaves_the_other_tools_working(self):
+        with mock.patch.object(self.build, "antigravity_data", side_effect=TypeError("odd file")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            data = self.run_build()
+        self.assertIsNone(data["antigravity"])
+        self.assertEqual(data["totals"]["messages"], 110)
+
+    def test_claude_numbers_stay_the_same_beside_antigravity(self):
+        before = self.run_build()
+        self.write(self.conversation())
+        after = self.run_build()
+        for key in ("days", "hours", "models", "totals", "tasks", "codex", "estimated"):
+            self.assertEqual(after[key], before[key], key)
+
+    def test_each_effort_is_priced_as_its_model_thinking_and_cache_included(self):
+        for effort in ("low", "medium", "high", "xhigh"):
+            self.write([self.ask(0, "2026-12-03T17:00:00Z"),
+                        self.call(1, "2026-12-03T17:01:00Z", (1000000, 100000, 2000000), f"gemini-4-neon-{effort}")], effort)
+        day = self.built()["days"]["2026-12-03"]
+        self.assertEqual(list(day["c"]), ["gemini-4-neon"])
+        self.assertAlmostEqual(day["c"]["gemini-4-neon"], 4 * (3 + 1.5 + 0.3))
+        self.assertEqual((day["ct"], day.get("u")), (12400000, None))
+
+    def test_a_dated_price_changes_on_its_day(self):
+        self.write([self.call(1, "2026-12-31T17:00:00Z", (1000000, 0, 0), "gemini-3.8-flash-low"),
+                    self.call(2, "2027-01-01T17:00:00Z", (1000000, 0, 0), "gemini-3.8-flash-low"),
+                    self.call(3, "2026-11-30T17:00:00Z", (1000000, 0, 500), "gemini-4-carbon-low"),
+                    self.call(4, "2026-12-01T17:00:00Z", (1000000, 0, 0), "gemini-4-carbon-low")])
+        days = self.built()["days"]
+        self.assertEqual({key: sum(d["c"].values()) for key, d in days.items()},
+                         {"2026-12-31": 0.75, "2027-01-01": 1.5, "2026-11-30": 2, "2026-12-01": 4})
+        self.assertEqual(days["2026-11-30"]["um"], {"gemini-4-carbon": 500})  # its cached rate then isn't known
+
+    def test_an_unknown_model_counts_its_tokens_unpriced(self):
+        self.write([self.call(1, "2026-12-03T17:00:00Z", (10, 20, 30), "gemini-9-mystery-high"),
+                    self.call(2, "2026-12-03T17:00:01Z", (1, 2, 3), None)])
+        day = self.built()["days"]["2026-12-03"]
+        self.assertEqual(day["tm"], {"gemini-9-mystery": 60, "?": 6})
+        self.assertEqual((day.get("c"), day["u"], day["um"]), (None, 66, {"gemini-9-mystery": 60, "?": 6}))
 
 
 class IOTests(BuildCase):

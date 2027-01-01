@@ -87,6 +87,28 @@
     --accent: #e8875a; --tip: #4a4036; --h0: #3a3229; --h1: #6b3a22; --h2: #9c5230; --h3: #cf7347; --h4: #f0a274; }
   html.blue.dark { --ground: #1c1c1b; --card: #262625; --tile: #333332; --line: #3d3d3b; --ink: #f2f2f0; --muted: #a0a09c;
     --accent: #5a90e6; --tip: #454543; --h0: #333332; --h1: #1f4a96; --h2: #2f6bd1; --h3: #5a90e6; --h4: #8fb6f0; }
+  /* Antigravity's Classic: a sky, glassy cards and black pills, after its own site. */
+  html.agy { --ground: #dcecff; --card: rgba(255,255,255,.84); --tile: rgba(232,241,253,.9); --line: #d5e0ee; --ink: #121317;
+    --muted: #596273; --accent: #3186ff; --tip: #0f173a; --h0: #e3ebf5; --h1: #bbe2ff; --h2: #5cc6fc; --h3: #3186ff; --h4: #173a9c;
+    --press: #121317; --onpress: #fff; --bar: rgba(255,255,255,.75); --solid: #fff; min-height: 100%;
+    background: linear-gradient(115deg, #f4f9ff 0%, #bfe1fd 48%, #a9c6fb 78%, #d3e0ff 100%) fixed; }
+  html.agy.dark { --ground: #0b1024; --card: rgba(20,27,56,.82); --tile: rgba(38,49,92,.55); --line: #2b3660; --ink: #eef3ff;
+    --muted: #9fadcd; --accent: #5ca1ff; --tip: #2b3660; --h0: #1d274d; --h1: #1f4a9a; --h2: #3186ff; --h3: #5cc6fc; --h4: #bbe2ff;
+    --press: #eef3ff; --onpress: #0f173a; --bar: rgba(30,40,78,.8); --solid: #141b38;
+    background: linear-gradient(115deg, #0a0d1b 0%, #0f173a 50%, #1b3a86 100%) fixed; }
+  html.agy body { background: none; font-family: "Google Sans Flex", "Google Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  html.agy h1 { font-weight: 500; font-size: 26px; }
+  html.agy .card { border-color: transparent; border-radius: 24px; padding: 22px; box-shadow: 0 12px 40px rgba(20,60,150,.12); }
+  html.agy .seg, html.agy .seg button { border-radius: 999px; }
+  html.agy .seg button { padding: 5px 13px; }
+  html.agy .top .seg { background: var(--bar); }
+  html.agy .seg button[aria-pressed="true"] { background: var(--press); color: var(--onpress); box-shadow: none; }
+  html.agy .seg button.cycle { background: transparent; box-shadow: none; }
+  html.agy .tile { border-radius: 16px; padding: 12px 14px; }
+  html.agy .tile .v { font-weight: 500; font-size: 20px; }
+  html.agy .meta .tile .v { font-size: 16px; }
+  html.agy .panel { background: var(--solid); border-radius: 18px; }
+  html.agy .panel .seg { background: var(--tile); }
   html.profile { --ground: #171717; --card: #2b2b2b; --tile: #2b2b2b; --line: #333; --ink: #f4f4f4; --muted: #8f8f8f;
     --tip: #3a3a3a; --h0: #2f2f2f; --h1: #16356b; --h2: #1f4f9c; --h3: #3b82f6; --h4: #7cb4f7; color-scheme: dark; }
   html.profile.light { --ground: #fff; --card: #fff; --tile: #f0f0f0; --line: #e5e5e5; --ink: #171717; --muted: #6e6e6e;
@@ -128,6 +150,7 @@
       <div class="seg" id="sources">
         <button data-source="claude">Claude Code</button>
         <button data-source="codex">Codex</button>
+        <button data-source="antigravity">Antigravity</button>
       </div>
       <select class="pick" id="devices" hidden></select>
       <div class="menu" id="menu">
@@ -230,9 +253,9 @@ const OTHERS = Object.entries(ALL.devices || {}).filter(([id, d]) => id !== HERE
   d.data && /^\d{4}-\d{2}-\d{2}$/.test(d.data.today) && ["days", "hours", "models", "totals", "tasks"].every(k => isObj(d.data[k])))
   .map(([id, d]) => [id, cleanOther(d)]).sort((a, b) => a[1].name.localeCompare(b[1].name));
 // A tool with no history on this computer doesn't appear at all, unless another computer has some.
-const LOCAL = ALL.claude || !ALL.codex && !OTHERS.length ? Object.assign({}, ALL, { partialBefore: ALL.pricing && ALL.pricing.partialBefore }) : null;
-const SOURCES = { claude: LOCAL || (OTHERS.length ? {} : null), codex: ALL.codex };
-const TOOL = { claude: "Claude Code", codex: "Codex" };
+const LOCAL = ALL.claude || !ALL.codex && !ALL.antigravity && !OTHERS.length ? Object.assign({}, ALL, { partialBefore: ALL.pricing && ALL.pricing.partialBefore }) : null;
+const SOURCES = { claude: LOCAL || (OTHERS.length ? {} : null), codex: ALL.codex, antigravity: ALL.antigravity };
+const TOOL = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity CLI" };
 
 const BOOKS = [
   [{ en: "The Little Prince", zh: "小王子" }, 22000],
@@ -253,6 +276,8 @@ const PALETTES = {
   orange: ["#d97757", "#7a3a1e", "#e3b05a", "#8a6d3b", "#5f86c9", "#a86fc4", "#6b8a3a", "#9a8f7a"],
   blue: ["#2566d0", "#6394e3", "#86acea", "#1b4a96", "#a9c4f0", "#407cdd", "#c6d8f5", "#7c7c79"],
   orangeDark: ["#e8875a", "#f2c14e", "#b5764a", "#d9c2a0", "#7da7e0", "#c08fd6", "#9bbb5e", "#a99c8b"],
+  agy: ["#3186ff", "#0f173a", "#5cc6fc", "#8b7cf6", "#9aa8c7", "#1fa37a", "#f0a03c", "#7f8db3"],
+  agyDark: ["#5ca1ff", "#bbe2ff", "#8b7cf6", "#5f76ad", "#3fc79a", "#f0b45c", "#7f8db3", "#e6eaf0"],
   blueDark: ["#5a90e6", "#9cc0f5", "#2f6bd1", "#c6d8f5", "#3e5f9c", "#7f9fd6", "#e0e0dc", "#a0a09c"],
 };
 const LOOKS = { auto: "◐ Auto", light: "☀︎ Light", dark: "☾ Dark" };
@@ -271,7 +296,7 @@ let mode = pick("cu.mode", "daily");
 let showCost = pick("cu.cost", "on") !== "off";
 let device = pick("cu.device", "all");
 let source = new URLSearchParams(location.search).get("source") || pick("cu.source", "claude");
-if (!SOURCES[source]) source = SOURCES.claude ? "claude" : "codex";
+if (!SOURCES[source]) source = Object.keys(SOURCES).find(k => SOURCES[k]);
 let DATA;
 
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
@@ -303,7 +328,11 @@ const zhMoney = (n, floor) => {
 };
 // A share that rounds to 100% while some of it was priced reads as ">99%".
 const share = f => f < 1 && f >= 0.995 ? ">99%" : (f * 100).toFixed(f < 0.1 ? 1 : 0) + "%";
-const PROVIDER = { claude: "Claude API", codex: "OpenAI API" };
+const PROVIDER = { claude: "Claude API", codex: "OpenAI API", antigravity: "Gemini API" };
+// Antigravity's logs don't say how many tokens were written to the cache.
+const noWrites = () => source === "antigravity";
+// From this day Google charges more for those writes, so an estimate without them can read low.
+const WRITES_COST = "2027-01-12";
 const sum = a => a.reduce((x, y) => x + y, 0);
 const iso = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 const parse = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
@@ -314,6 +343,7 @@ function modelName(id) {
     const [version, ...words] = id.slice(4).split("-");
     return ["GPT-" + version, ...words.map(w => w[0].toUpperCase() + w.slice(1))].join(" ");
   }
+  if (id.startsWith("gemini-")) return id.split("-").map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
   const m = /^claude-([a-z]+)((?:-\d{1,2}(?!\d))+)/.exec(id);
   if (!m) return id;
   const fam = m[1][0].toUpperCase() + m[1].slice(1);
@@ -513,18 +543,20 @@ function drawOverview(s) {
   }
   document.getElementById("heat").innerHTML = cells;
 
-  document.getElementById("split").textContent = (s.estimated ? "≈ " : "") + P.split(s.tok.map(P.amount));
+  document.getElementById("split").textContent = (s.estimated ? "≈ " : "") + P.split(s.tok.map(P.amount), noWrites());
   const line = document.getElementById("costline");
   line.hidden = !priced();
   if (priced()) {
     const c = s.cost, left = c.tokens ? c.unpriced / c.tokens : 0;
-    const when = ALL.pricing.reviewed ? P.reviewed(parse(ALL.pricing.reviewed)) : "";
+    const checked = source === "antigravity" ? ALL.pricing.googleReviewed : ALL.pricing.reviewed;
+    const when = checked ? P.reviewed(parse(checked)) : "";
     // With nothing priced at all, $0.00 would read as free.
     line.innerHTML = P.priceLine(c.dollars || !c.unpriced ? P.money(c.dollars) : "", PROVIDER[source]) +
       (left >= 0.0005 ? P.unpriced(share(left)) : left > 0 ? P.unpriced("<0.1%") : "");
     const until = partlyEstimated(s);
     if (until) line.innerHTML += P.partly(until);
-    line.dataset.tip = P.priceTip(PROVIDER[source], when, left > 0, until);
+    line.dataset.tip = P.priceTip(PROVIDER[source], when, left > 0, until) +
+      (noWrites() && s.keys.some(k => k >= WRITES_COST) ? P.writesTip : "");
   }
   const spent = s.tok[0] + s.tok[1];
   const books = BOOKS.filter(b => spent >= b[1]);
@@ -541,7 +573,7 @@ function drawModels(s) {
   const spends = n => s.cost.byModel[n] > 0 && s.cost.byModel[n] >= s.cost.dollars * 0.0005;
   const names = Object.keys(s.models).filter(material)
     .sort((a, b) => sum(s.models[b]) - sum(s.models[a]));
-  const palette = PALETTES[theme + (isDark() ? "Dark" : "")];
+  const palette = PALETTES[(source === "antigravity" ? "agy" : theme) + (isDark() ? "Dark" : "")];
   const color = Object.fromEntries(RANKED.map((n, i) => [n, palette[i % palette.length]]));
   document.getElementById("keys").innerHTML = names.map(n => `<span style="--c:${color[n]}">${esc(n)}</span>`).join("");
 
@@ -611,7 +643,7 @@ function drawModels(s) {
       const spent = partial ? `<td data-tip="${esc(P.floorTip)}">${paid ? atLeast(paid, true) : P.notPriced}</td>`
                             : `<td>${paid ? P.money(paid) : "—"}</td>`;
       return `<tr><td><span class="swatch" style="background:${color[n] || "var(--muted)"}"></span>${esc(n)}</td><td>${P.amount(sum(c))}</td>` +
-        `<td>${(sum(c) / total * 100).toFixed(1)}%</td><td>${P.amount(c[0])}</td><td>${P.amount(c[1])}</td><td>${P.amount(c[2])}</td><td>${P.amount(c[3])}</td>` +
+        `<td>${(sum(c) / total * 100).toFixed(1)}%</td><td>${P.amount(c[0])}</td><td>${P.amount(c[1])}</td><td>${noWrites() ? "—" : P.amount(c[2])}</td><td>${P.amount(c[3])}</td>` +
         (priced() ? spent : "") + `</tr>`;
     }).join("");
 }
@@ -664,13 +696,14 @@ const EN = {
   favorite: "Favorite model", busiest: "Most active day", hour: hourLabel,
   msgs: n => `${group(n)} ${n === 1 ? "message" : "messages"}`, mostMsgs: n => `Most messages: ${group(n)}`,
   money: (n, floor) => floor ? floorUsd(n) : usd(n),
-  split: t => `Input ${t[0]} · Output ${t[1]} · Cache read ${t[3]} · Cache write ${t[2]}`,
+  split: (t, noWrites) => `Input ${t[0]} · Output ${t[1]} · Cache read ${t[3]}` + (noWrites ? "" : ` · Cache write ${t[2]}`),
   priceLine: (v, api) => `${v ? `≈ <b>${v}</b>` : "<b>No estimate</b>"} at ${api} list prices`,
   unpriced: p => ` · ${p} of tokens not priced`, partly: d => ` · history through ${d} partly estimated`,
   priceTip: (api, when, left, until) => `What this usage would cost through the ${api} at list prices` +
     (when ? ` (reviewed ${when})` : "") + `. A subscription is billed separately.` +
     (left ? " Not priced: models without a listed price and history kept only as totals." : "") +
     (until ? ` Days through ${until} are priced from the transcripts still on this computer, which may not cover all of that usage.` : ""),
+  writesTip: " From Jan 12, 2027 Gemini 4 cache writes cost 1.25× input; the logs don't count them, so the estimate can be low.",
   reviewed: d => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
   book: b => b.en, times: (n, b) => `Counting input and output only, that’s ~${group(n)}× the length of ${b}.`,
   same: b => `Counting input and output only, that’s about the length of ${b}.`,
@@ -712,13 +745,14 @@ const ZH = {
   sessions: "会话", messages: "消息", activeDays: "活跃天数", peakHour: "最活跃时段",
   favorite: "最常用的模型", busiest: "最活跃的一天", hour: h => `${h} 点`, money: zhMoney,
   msgs: n => `${group(n)} 条消息`, mostMsgs: n => `消息最多：${group(n)} 条`,
-  split: t => `输入 ${t[0]} · 输出 ${t[1]} · 缓存读取 ${t[3]} · 缓存写入 ${t[2]}`,
+  split: (t, noWrites) => `输入 ${t[0]} · 输出 ${t[1]} · 缓存读取 ${t[3]}` + (noWrites ? "" : ` · 缓存写入 ${t[2]}`),
   priceLine: (v, api) => `按 ${api} 标价估算，${v ? `约 <b>${v}</b>` : "<b>无法估算</b>"}`,
   unpriced: p => ` · 有 ${p} 的 Token 未计入费用估算`, partly: d => ` · 截至 ${d} 的历史为部分估算`,
   priceTip: (api, when, left, until) => `按 ${api} 标价估算这些用量的费用` +
     (when ? `（上次核价日期：${when}）` : "") + `。订阅另行计费。` +
     (left ? "部分用量缺少适用价格或计费明细，未计入估算。" : "") +
     (until ? `截至 ${until} 的费用仅根据本机留存的对话记录估算，可能遗漏部分用量。` : ""),
+  writesTip: "2027 年 1 月 12 日起，Gemini 4 的缓存写入按输入价的 1.25 倍计费；日志没有记录写入量，估算可能偏低。",
   reviewed: d => `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`,
   book: b => b.zh, times: (n, b) => `只算输入和输出，用量约相当于 ${group(n)} 本《${b}》的篇幅。`,
   same: b => `只算输入和输出，用量和一本《${b}》的篇幅差不多。`,
@@ -797,8 +831,11 @@ function draw() {
   const isProfile = style === "profile";
   P = language === "zh" || language === "auto" && SYSTEM_ZH ? ZH : EN;
   document.getElementById("title").textContent = P.heading();
-  document.getElementById("sources").hidden = !(SOURCES.claude && SOURCES.codex);
-  document.querySelectorAll("#sources button").forEach(b => b.setAttribute("aria-pressed", b.dataset.source === source));
+  document.getElementById("sources").hidden = Object.values(SOURCES).filter(Boolean).length < 2;
+  document.querySelectorAll("#sources button").forEach(b => {
+    b.hidden = !SOURCES[b.dataset.source];
+    b.setAttribute("aria-pressed", b.dataset.source === source);
+  });
   const devices = document.getElementById("devices");
   devices.hidden = source !== "claude" || !OTHERS.length;
   if (!devices.hidden) devices.innerHTML = [["all", P.allDevices], ...(LOCAL ? [["here", P.here]] : []),
@@ -809,7 +846,10 @@ function draw() {
   document.getElementById("gear").dataset.tip = P.settings;
   for (const [k, v] of Object.entries(P.labels)) document.getElementById("lab-" + k).textContent = v;
   document.documentElement.classList.toggle("profile", isProfile);
-  document.documentElement.classList.toggle("blue", theme === "blue" && !isProfile);
+  // Antigravity's Classic has a look of its own; the color themes are for the other two.
+  const agy = source === "antigravity" && !isProfile;
+  document.documentElement.classList.toggle("agy", agy);
+  document.documentElement.classList.toggle("blue", theme === "blue" && !isProfile && !agy);
   document.documentElement.classList.toggle("dark", isDark() && !isProfile);
   // One language for the whole page, the language button's, shown in both views.
   const langButton = document.getElementById("language");
@@ -822,7 +862,7 @@ function draw() {
   lookButton.setAttribute("aria-label", P.says(P.appearance, P.looks[appearance].replace(/^\S+\s+/, "")));
   for (const key of ["card", "profile"]) document.querySelector(`[data-style=${key}]`).textContent = P.styles[key];
   document.documentElement.classList.toggle("light", !isDark() && isProfile);
-  document.getElementById("themes").hidden = isProfile;
+  document.getElementById("themes").hidden = isProfile || agy;
   document.getElementById("costseg").hidden = isProfile || !hasPrices;
   document.getElementById("costbtn").setAttribute("aria-pressed", showCost);
   document.querySelectorAll("#themes button").forEach(b => { b.textContent = P.themes[b.dataset.theme]; b.setAttribute("aria-pressed", b.dataset.theme === theme); });

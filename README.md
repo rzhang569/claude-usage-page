@@ -2,11 +2,11 @@
 
 [![Tests](https://github.com/rzhang569/claude-usage-page/actions/workflows/test.yml/badge.svg)](https://github.com/rzhang569/claude-usage-page/actions/workflows/test.yml)
 
-The Claude desktop app used to show a usage card on the Code tab's new-session screen: sessions, messages, tokens, a day heatmap and a per-model breakdown. It was removed in Desktop v2.42304.0 (October 2026; see [anthropics/claude-code#102264](https://github.com/anthropics/claude-code/issues/102264)). This brings the card back as a small local web page, kept up to date in the background, with a `/my-usage` command in Claude Code to open it. It can show your local Codex usage the same way.
+The Claude desktop app used to show a usage card on the Code tab's new-session screen: sessions, messages, tokens, a day heatmap and a per-model breakdown. It was removed in Desktop v2.42304.0 (October 2026; see [anthropics/claude-code#102264](https://github.com/anthropics/claude-code/issues/102264)). This brings the card back as a small local web page, kept up to date in the background, with a `/my-usage` command in Claude Code to open it. It can show your local Codex and Google Antigravity CLI usage the same way.
 
 **[Try the live demo](https://rzhang569.github.io/claude-usage-page/)** (made-up data). Works on macOS and Windows.
 
-Unofficial; not affiliated with Anthropic or OpenAI.
+Unofficial; not affiliated with Anthropic, OpenAI or Google.
 
 ![Overview tab, demo data](docs/overview.png)
 ![Models tab, demo data](docs/models.png)
@@ -21,8 +21,8 @@ Unofficial; not affiliated with Anthropic or OpenAI.
 - **Classic and Profile**: the card above, or a profile page with five totals and a year of daily, weekly or cumulative tokens. Both follow your browser's language, or pick English or Chinese with the language button.
 - All / 30d / 7d ranges. Hover anything for exact values. Streaks and the heatmap always cover your whole history.
 - **Longest task** runs from a message you send to the end of the reply. A gap over 30 minutes ends it, so a sleeping computer doesn't count.
-- Pick auto, light or dark appearance, where auto follows your computer, and an orange or a blue color theme for Classic. These settings, the view, the language and the API cost switch sit behind the **⚙︎** button.
-- **API cost** (Classic): what the same usage would cost through the Claude or OpenAI API at list prices, under the token split, per day on hover and per model on the Models tab. The **$ API cost** button turns it off. See [API cost estimate](#api-cost-estimate).
+- Pick auto, light or dark appearance, where auto follows your computer, and an orange or a blue color theme for Classic (Antigravity's Classic has a look of its own). These settings, the view, the language and the API cost switch sit behind the **⚙︎** button.
+- **API cost** (Classic): what the same usage would cost through the Claude, OpenAI or Gemini API at list prices, under the token split, per day on hover and per model on the Models tab. The **$ API cost** button turns it off. See [API cost estimate](#api-cost-estimate).
 
 When the numbers update:
 
@@ -52,7 +52,7 @@ Token totals for older days can therefore be lower than `claude /stats`. Two mor
 
 A switch at the top shows Codex in the same views. OpenAI's own Codex page adds up all your devices in the cloud; this one shows only what this computer holds, so the two can differ.
 
-The page shows only the tools with history on this computer, so with just one of them there is no switch. A tool you add later appears at the next rebuild, and one whose folder (`~/.claude`, or `~/.codex` / `CODEX_HOME`) you delete disappears; its history stays in the parse cache, left out of the page and the sidebar card's data, and returns if the folder does.
+The page shows only the tools with history on this computer, so with just one of them there is no switch. A tool you add later appears at the next rebuild, and one whose folder (`~/.claude`, `~/.codex` / `CODEX_HOME`, or `~/.gemini/antigravity-cli`) you delete disappears; its history stays in the parse cache, left out of the page and the sidebar card's data, and returns if the folder does.
 
 - Days, models and tasks come from `~/.codex/sessions/`, counting each API response once. Only token counts and timestamps are kept, never what was said.
 - Days are split in UTC, like OpenAI's page, so the Codex view can show a different date from the Claude Code one in the evening. Automatic approval reviews are left out too.
@@ -61,19 +61,32 @@ The page shows only the tools with history on this computer, so with just one of
 - Known limits, each needing an unusual mix of Codex history: a fork whose file Codex had already compressed when this page first looked is known only from Codex's database, whose total for it includes what it inherited, so that part counts twice; an edited thread whose replayed rows carry no ids (older Codex formats) can count those rows twice; while an edited thread's original file is still readable, usage in its replacement after Codex compressed that is missed; and a parent cached by an earlier version only as a header, or a file that grew on an earlier version after this one cached it and is gone now, can lose some messages or a copy's prices.
 - Threads whose session files Codex has compressed, or that have no token rows, come from Codex's state database, as does what a thread used after the last build before its file was compressed. They only have a total, so it is shared over the active days in the thread's life and its input / output / cache split is estimated (marked with ≈). While a thread's file is readable, the file is what counts.
 
+### Antigravity CLI
+
+Google's Antigravity CLI (`agy`) shows how much quota is left, but keeps no usage statistics. With its history on this computer, the switch at the top shows it in the same views.
+
+- Counts come from each conversation's log, `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`. Only token counts, model names and timestamps are kept, never what was said, and nothing else in `~/.gemini` is opened. `transcript_full.jsonl` beside it repeats the same counts, so it is left out. Conversations deleted later still count, from the parse cache.
+- **Input** leaves out cached tokens, which have their own column. **Output** includes thinking, as Google bills it. Cache writes aren't in the logs, so they show as "—". A canceled reply counts what it had used.
+- Reasoning effort is dropped from the model's name: `gemini-4-hydrogen-high` and `-low` are both Gemini 4 Hydrogen.
+- **Messages** are the ones you sent plus the replies with text; steps that only call tools aren't. A subagent's tokens count, but it isn't a session. **Longest task** is measured like Claude Code's, and days follow your local time.
+- A forked conversation should count only what came after the fork: rows it shares with its parent count once. This was tested with made-up logs, not a real fork.
+- Not counted: the Antigravity desktop app and IDE (only the CLI's logs were checked), other computers, and model calls the log doesn't show, such as ones that failed.
+- Set `ANTIGRAVITY_CLI_HOME` if your data isn't in `~/.gemini/antigravity-cli`. It is this page's own setting, not one of Antigravity's.
+
 ### API cost estimate
 
-This is what the recorded usage would cost if you paid for it through the API at list prices. It is not your bill: a Claude or ChatGPT subscription is billed separately.
+This is what the recorded usage would cost if you paid for it through the API at list prices. It is not your bill: a Claude, ChatGPT or Google AI subscription is billed separately.
 
-- Prices live in [`pricing.json`](pricing.json), copied from [Anthropic's](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI's](https://developers.openai.com/api/docs/pricing) pricing pages, with the date they were last checked (shown on hover). Edit it and reinstall when a price or model changes.
+- Prices live in [`pricing.json`](pricing.json), copied from [Anthropic's](https://platform.claude.com/docs/en/about-claude/pricing), [OpenAI's](https://developers.openai.com/api/docs/pricing) and [Google's](https://ai.google.dev/gemini-api/docs/pricing) pricing pages, with the date they were last checked (shown on hover). Edit it and reinstall when a price or model changes.
 - Each API response is priced once, before anything is added up. For Claude that includes 5-minute and 1-hour cache writes, fast mode, US-only inference, Haiku 5.5's long-prompt rate and web searches. For Codex it includes the Fast (formerly Priority) and Ultrafast tiers, the long-context rate over 272K input tokens per request, and $0.01 per hosted web search (page opens and finds in a page are free). Codex cache writes are priced at the 30-minute rate. Ultrafast's promotional rate ends on OpenAI's date in Pacific time. A session started in an older Codex and resumed in a newer one counts only its newer part, in tokens as in cost.
+- Antigravity CLI calls use the Gemini API's Standard paid rates, each day at the price valid that day. The Gemini models listed have no separate long-context rate. Claude and GPT models used through Antigravity are counted but not priced. From January 12, 2027 Google charges 1.25× the input rate for cache writes on Gemini 4 models; the logs don't count those, so from then on the estimate can be low (the page says so on hover). Google Search fees aren't in the logs either.
 - Not priced, and shown as a share of the tokens the estimate covers (each response once, except `stats-cache.json` totals, taken as they are): models or tiers with no listed price, or a token type with none (only that type); history kept only as totals, such as `stats-cache.json` days with no transcript and Codex threads known only from its state database; transcripts cached before this feature whose files are gone, because their cache durations or tier weren't recorded; and Codex sessions from versions that didn't save the service tier, where Fast can't be told from standard.
 - History before `stats-cache.json` was last written is counted and priced from the transcripts still on this computer; what only that file's totals know stays unpriced. If Claude Code cleaned some transcripts up before you installed this page, that part can be low, and the page says history is partly estimated.
 - Batch discounts, regional endpoints other than Claude's US-only option, and tool fees other than web search are not included.
 
 ## Install
 
-Needs Python 3, and Claude Code, Codex or both.
+Needs Python 3, and at least one of Claude Code, Codex and the Antigravity CLI.
 
 ### macOS
 
@@ -105,7 +118,7 @@ The installer copies the scripts to `%USERPROFILE%\.claude-usage-page\`, adds tw
 
 Uninstall with `powershell -ExecutionPolicy Bypass -File uninstall.ps1`: it removes both tasks, `%USERPROFILE%\.claude-usage-page\` and both skills. This also deletes the parse cache (`cache-v4.json`), which holds history for transcripts Claude Code has since cleaned up and can't be rebuilt. To keep it, copy the file out before uninstalling, copy it back after reinstalling, then run `python build.py` in that folder. (`cache.json`, if present, is the cache of an earlier release, kept so going back to one still works.)
 
-Claude Code's and Codex's own files are never touched on either system; only the two skills are added.
+Claude Code's, Codex's and Antigravity's own files are never touched on either system; only the two skills are added. There is no command for Antigravity: open the page and pick it at the top.
 
 The installer also adds `$my-usage` to Codex, which replies with a link that opens the Codex view beside the chat. Both commands are added even if one of the tools isn't installed yet, so they're there when it is.
 
@@ -148,7 +161,7 @@ The card only works inside the Claude desktop app with the extension turned on; 
 
 ### Several computers
 
-With the card on more than one computer, each one adds its Claude Code usage to your Claude account, and every card shows all of them: a dropdown at the top picks **All computers**, **This computer** or one of the others, in both views and on the browser page. Totals add up, a day used on two computers counts once, and the longest task is the longest on any of them. Codex stays per computer, since its own usage page already covers your account.
+With the card on more than one computer, each one adds its Claude Code usage to your Claude account, and every card shows all of them: a dropdown at the top picks **All computers**, **This computer** or one of the others, in both views and on the browser page. Totals add up, a day used on two computers counts once, and the longest task is the longest on any of them. Codex stays per computer, since its own usage page already covers your account, and so does Antigravity.
 
 - **What's shared:** per day, the counts the page draws (messages, sessions, tokens and estimated cost per model, activity per hour, the longest task), plus the computer's name and system. Not your computer's user name, never a conversation.
 - **Where:** in your own private part of the card's data in your Claude account. Nobody you share the card with can read it.
@@ -165,7 +178,7 @@ Run the standard-library-only test suite from the repository root:
 python3 -m unittest -v
 ```
 
-Tests generate fake Claude and Codex data and application copies in temporary directories, set `CLAUDE_CONFIG_DIR` and `CODEX_HOME` there, and start server subprocesses on free localhost ports. They do not use or modify your real data or installed usage page. The tests of the page's own script, the sidebar extension and the card's loader need Node and are skipped without it.
+Tests generate fake Claude, Codex and Antigravity data and application copies in temporary directories, set `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `ANTIGRAVITY_CLI_HOME` there, and start server subprocesses on free localhost ports. They do not use or modify your real data or installed usage page. The tests of the page's own script, the sidebar extension and the card's loader need Node and are skipped without it.
 
 ## License
 
